@@ -1,0 +1,27 @@
+:root {
+  --bg: 248 247 244;
+  --surface: 255 255 255;
+  --raised: 252 251 248;
+  --line: 226 222 213;
+  --ink: 32 33 36;
+  --muted: 116 113 105;
+  --accent: 176 116 24;
+  --accent-soft: 251 240 220;
+  --danger: 178 58 58;
+
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --bg: 22 23 26;
+  --surface: 31 33 37;
+  --raised: 38 40 45;
+  --line: 56 59 65;
+  --ink: 233 231 226;
+  --muted: 158 154 146;
+  --accent: 233 178 74;
+  --accent-soft: 58 46 24;
+  --danger: 232 120 120;
+
+  color-scheme: dark;
+}

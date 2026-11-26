@@ -1,0 +1,285 @@
+import {
+  fromOce,
+  migrateProject,
+  RevisionConflictError,
+  validateProject,
+  type AssetMeta,
+  type BranchInput,
+  type BranchPatch,
+  type CommitBatch,
+  type CommitRecord,
+  type CommitResult,
+  type HistoryBranch,
+  type Project,
+  type ProjectMeta,
+  type SearchCacheRecord,
+  type Settings,
+  type SnapshotMeta
+} from '@oceditor/core'
+import {
+  RepositoryError,
+  type BackupEntry,
+  type BackupList,
+  type CommitListItem,
+  type ExportFormat,
+  type ExportResult,
+  type ImportResult,
+  type Repository,
+  type ServerInfo
+} from './repository'
+import { createRpcClient } from './wsClient'
+
+export interface RemoteOptions {
+  baseUrl: string
+  token?: string
+}
+
+/** 允许 http(s) 与 ws(s) 输入，统一去掉末尾斜杠。 */
+function normalizeBaseUrl(input: string): string {
+  const trimmed = input.trim().replace(/\/+$/, '')
+  if (!/^(https?|wss?):\/\//i.test(trimmed)) {
+    throw new RepositoryError('服务器地址必须以 http(s):// 或 ws(s):// 开头', 'invalid_url')
+  }
+  return trimmed
+}
+
+export function createRemoteRepository(options: RemoteOptions): Repository {
+  const baseUrl = normalizeBaseUrl(options.baseUrl)
+  const client = createRpcClient({ baseUrl, token: options.token })
+  const objectUrls = new Map<string, string>()
+
+  const repository: Repository = {
+    mode: 'remote',
+    label: baseUrl.replace(/^(https?|wss?):\/\//, ''),
+
+    async listProjects() {
+      return client.call<ProjectMeta[]>('projects.list', {})
+    },
+
+    async listTrashedProjects() {
+      return client.call<ProjectMeta[]>('projects.list', { trash: true })
+    },
+
+    async createProject(input) {
+      return client.call<ProjectMeta>('projects.create', {
+        name: input.name,
+        ...(input.description !== undefined ? { description: input.description } : {})
+      })
+    },
+
+    async renameProject(id, name, description) {
+      const project = await client.call<Project>('projects.get', { id })
+      await client.call('projects.rename', {
+        id,
+        name,
+        ...(typeof description === 'string' ? { description } : {}),
+        baseRevision: project.revision
+      })
+    },
+
+    async deleteProject(id) {
+      const project = await client.call<Project>('projects.get', { id })
+      await client.call('projects.delete', { id, confirm: project.name })
+    },
+
+    async restoreProject(id) {
+      await client.call('projects.restore', { id })
+    },
+
+    async purgeProject(id) {
+      const project = await client.call<Project>('projects.get', { id })
+      await client.call('projects.delete', { id, confirm: project.name, purge: true })
+    },
+
+    loadProject: (id) => client.call<Project>('projects.get', { id }),
+
+    async commit(projectId: string, batch: CommitBatch): Promise<CommitResult> {
+      try {
+        return await client.call<CommitResult>('commit.create', { id: projectId, batch })
+      } catch (error) {
+        if (error instanceof RepositoryError && error.code === 'revision_conflict') {
+          const current = (error.details as { currentRevision?: number } | undefined)?.currentRevision
+          throw new RevisionConflictError(batch.baseRevision, current ?? -1)
+        }
+        throw error
+      }
+    },
+
+    async updateSettings(projectId: string, settings: Partial<Settings>, baseRevision?: number) {
+      return client.call<CommitResult>('settings.update', {
+        id: projectId,
+        settings,
+        ...(baseRevision !== undefined ? { baseRevision } : {})
+      })
+    },
+
+    async listCommits(projectId, options) {
+      return client.call<CommitListItem[]>('history.list', {
+        id: projectId,
+        ...(options ?? {})
+      })
+    },
+
+    readCommit(projectId, commitId) {
+      return client.call<CommitRecord>('history.get', { id: projectId, commitId })
+    },
+
+    listBranches: (projectId) => client.call<HistoryBranch[]>('branches.list', { id: projectId }),
+
+    createBranch: (projectId, input: BranchInput) =>
+      client.call<HistoryBranch>('branches.create', { id: projectId, input }),
+
+    updateBranch: (projectId, branchId, patch: BranchPatch) =>
+      client.call<HistoryBranch>('branches.update', { id: projectId, branchId, patch }),
+
+    async deleteBranch(projectId, branchId) {
+      await client.call('branches.delete', { id: projectId, branchId })
+    },
+
+    switchBranch: (projectId, branchId) =>
+      client.call<CommitResult>('branches.switch', { id: projectId, branchId }),
+
+    async readSearchCache(projectId) {
+      const record = await client.call<SearchCacheRecord | null>('searchCache.read', {
+        id: projectId
+      })
+      return record ?? undefined
+    },
+
+    async writeSearchCache(record) {
+      await client.call('searchCache.write', { record })
+    },
+
+    listBackups: () => client.call<BackupList>('backups.list', {}),
+
+    createBackup: (label) =>
+      client.call<BackupEntry>('backups.create', label ? { label } : {}),
+
+    async deleteBackup(id) {
+      await client.call('backups.delete', { id })
+    },
+
+    async restoreBackup(id) {
+      await client.call('backups.restore', { id })
+    },
+
+    listSnapshots: (projectId) => client.call<SnapshotMeta[]>('snapshots.list', { id: projectId }),
+
+    createSnapshot: (projectId, label) =>
+      client.call<SnapshotMeta>('snapshots.create', {
+        id: projectId,
+        ...(label ? { label } : {})
+      }),
+
+    readSnapshot: (projectId, snapshotId) =>
+      client.call<Project>('snapshots.get', { id: projectId, snapshotId }),
+
+    restoreSnapshot: (projectId, snapshotId) =>
+      client.call<CommitResult>('snapshots.restore', { id: projectId, snapshotId }),
+
+    async putAsset(projectId, file) {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      return client.upload<AssetMeta>(
+        'assets.upload',
+        {
+          projectId,
+          name: file.name,
+          mime: file.type || 'application/octet-stream'
+        },
+        bytes
+      )
+    },
+
+    async assetUrl(projectId, assetId) {
+      const key = `${projectId}:${assetId}`
+      const cached = objectUrls.get(key)
+      if (cached) return cached
+      const downloaded = await client.download('assets.download', { projectId, assetId })
+      const url = URL.createObjectURL(downloaded.blob)
+      objectUrls.set(key, url)
+      return url
+    },
+
+    async deleteAsset(projectId, assetId) {
+      await client.call('assets.delete', { projectId, assetId })
+      const key = `${projectId}:${assetId}`
+      const cached = objectUrls.get(key)
+      if (cached) {
+        URL.revokeObjectURL(cached)
+        objectUrls.delete(key)
+      }
+    },
+
+    async getUsage() {
+      return { bytes: 0 }
+    },
+
+    async exportProject(projectId: string, format: ExportFormat): Promise<ExportResult> {
+      const downloaded = await client.download('export.download', { projectId, format })
+      return { blob: downloaded.blob, filename: downloaded.filename }
+    },
+
+    async importProject(file: File, overwrite: boolean): Promise<ImportResult> {
+      const isJson = file.name.toLowerCase().endsWith('.json')
+      let projectId: string | undefined
+      let project: Project | undefined
+
+      if (isJson) {
+        const raw = JSON.parse(await file.text()) as unknown
+        const result = validateProject(migrateProject(raw))
+        if (!result.ok || !result.project) {
+          throw new RepositoryError('工程数据校验失败', 'invalid_import')
+        }
+        project = result.project
+        projectId = project.id
+      } else {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        try {
+          projectId = fromOce(bytes).project.id
+        } catch {
+          throw new RepositoryError('无法解析 .oce 工程包', 'invalid_import')
+        }
+      }
+
+      const existing = (await repository.listProjects()).find((meta) => meta.id === projectId)
+      if (existing && !overwrite) {
+        throw new RepositoryError(`工程「${existing.name}」已存在，请选择覆盖导入`, 'project_exists')
+      }
+
+      if (isJson && project) {
+        if (existing) {
+          throw new RepositoryError(
+            '覆盖已有工程需要使用 .oce 工程包（JSON 不包含资产）',
+            'unsupported_overwrite'
+          )
+        }
+        const meta = await client.call<ProjectMeta>('projects.create', { project })
+        return { meta, overwritten: false }
+      }
+
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const meta = await client.upload<ProjectMeta>(
+        'import.upload',
+        { projectId: projectId as string, overwrite },
+        bytes
+      )
+      return { meta, overwritten: overwrite && Boolean(existing) }
+    },
+
+    async testConnection(): Promise<ServerInfo> {
+      return client.connect()
+    },
+
+    onConnectionStateChange(listener) {
+      return client.onStateChange(listener)
+    },
+
+    dispose() {
+      for (const url of objectUrls.values()) URL.revokeObjectURL(url)
+      objectUrls.clear()
+      client.close()
+    }
+  }
+
+  return repository
+}
