@@ -267,12 +267,13 @@ export function WelcomePage() {
                 {serverInfo ? <Badge tone="success">已连接</Badge> : null}
               </div>
               <p className="text-xs leading-relaxed text-muted">
-                填写本机或局域网内 oceditor-server 的地址。连接失败不会影响本地工程。
+                填写本机或局域网内 oceditor-server 的地址。可只写主机或“主机:端口”，缺协议按
+                ws、缺端口按 4318 补全。连接失败不会影响本地工程。
               </p>
               <Field label="服务器地址">
                 <Input
                   value={url}
-                  placeholder="http://127.0.0.1:4318"
+                  placeholder="1.2.3.4:4318"
                   onChange={(event) => setUrl(event.target.value)}
                 />
               </Field>

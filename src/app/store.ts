@@ -46,6 +46,7 @@ import {
 } from '@oceditor/core/browser'
 import { createLocalRepository } from '../data/localRepository'
 import { createRemoteRepository } from '../data/remoteRepository'
+import { formatEndpoint, parseEndpoint } from '../data/endpoint'
 import { getWorkspaceHost } from '../host'
 import {
   RepositoryError,
@@ -701,7 +702,20 @@ export const useAppStore = create<AppState>((set, get) => {
     if (serverParam) {
       connection = { mode: 'remote', url: serverParam, token: params.get('token') ?? '' }
     }
-    let repo = repoFor(connection)
+    let parseError: RepositoryError | null = null
+    if (connection.mode === 'remote') {
+      const rawUrl = connection.url
+      try {
+        connection = { ...connection, url: formatEndpoint(parseEndpoint(rawUrl)) }
+        // ?server= 只对本次入口生效；手填或上次连接则回写规范串。
+        if (!serverParam) saveConnection(connection)
+      } catch (error) {
+        if (!(error instanceof RepositoryError)) throw error
+        parseError = error
+        connection = { mode: 'local', url: rawUrl, token: connection.token }
+      }
+    }
+    let repo = parseError ? createLocalRepository() : repoFor(connection)
     if (connection.mode === 'remote') {
       try {
         const info = await repo.testConnection()
@@ -716,6 +730,9 @@ export const useAppStore = create<AppState>((set, get) => {
         repo = createLocalRepository()
         get().toast(`无法连接 ${failedUrl}，已回到本地模式：${errorMessage(error)}`, 'error')
       }
+    }
+    if (parseError) {
+      get().toast(`无法连接 ${connection.url}，已回到本地模式：${errorMessage(parseError)}`, 'error')
     }
     if (repo.mode === 'remote') {
       bindConnectionWatch(repo, (state) => {
@@ -767,11 +784,13 @@ export const useAppStore = create<AppState>((set, get) => {
     bootstrap,
 
     async connect(url: string, token: string) {
+      // 先解析：地址不合法时立刻失败，并把原始输入带进错误提示。
+      const canonicalUrl = formatEndpoint(parseEndpoint(url))
       const previous = get().repo
-      const repo = createRemoteRepository({ baseUrl: url, token })
+      const repo = createRemoteRepository({ baseUrl: canonicalUrl, token })
       const info = await repo.testConnection()
       if (previous.mode === 'local') previous.dispose()
-      const connection: ConnectionState = { mode: 'remote', url, token }
+      const connection: ConnectionState = { mode: 'remote', url: canonicalUrl, token }
       saveConnection(connection)
       bindConnectionWatch(repo, (state) => {
         if (state === 'disconnected') set({ syncState: 'offline' })

@@ -243,11 +243,14 @@ export function GlobalSettingsPage() {
             {host.allowManualConnection ? (
               <>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="服务器地址" hint="例如 http://127.0.0.1:8787">
+                  <Field
+                    label="服务器地址"
+                    hint="例如 1.2.3.4:4318；也接受主机、ws://、wss://，缺协议按 ws、缺端口按 4318 补全"
+                  >
                     <Input
                       value={url}
                       onChange={(event) => setUrl(event.target.value)}
-                      placeholder="http://127.0.0.1:8787"
+                      placeholder="1.2.3.4:4318"
                     />
                   </Field>
                   <Field label="Token（可选）">

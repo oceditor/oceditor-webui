@@ -1,6 +1,15 @@
 export { WorkspaceApp } from './WorkspaceApp'
 export { applyTheme, useAppStore } from './app/store'
 export {
+  formatEndpoint,
+  parseEndpoint,
+  toSocketUrl,
+  type EndpointScheme,
+  type EndpointTarget,
+  type ParseOptions,
+  type TransportKind
+} from './data/endpoint'
+export {
   BUILTIN_NAV,
   findModTab,
   listNavItems,

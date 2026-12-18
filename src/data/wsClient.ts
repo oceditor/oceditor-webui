@@ -13,6 +13,7 @@ import {
   type UploadOpName
 } from '@oceditor/core'
 import { RepositoryError, type ConnectionState, type ServerInfo } from './repository'
+import { parseEndpoint, toSocketUrl } from './endpoint'
 
 const HANDSHAKE_TIMEOUT = 10_000
 const REQUEST_TIMEOUT = 30_000
@@ -56,12 +57,9 @@ interface PendingEntry {
   stream?: { meta: StreamMeta | null; chunks: Uint8Array[] }
 }
 
-/** 把 http(s)/ws(s) 地址规范化为 WebSocket 入口。 */
+/** 把裸主机、host:port、http(s)/ws(s) 地址规范化为 WebSocket 入口。 */
 export function toWsUrl(input: string): string {
-  const trimmed = input.trim()
-  const url = new URL(trimmed)
-  const protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:'
-  return `${protocol}//${url.host}${WS_PATH}`
+  return toSocketUrl(parseEndpoint(input), WS_PATH)
 }
 
 function toRepositoryError(error: RpcError): RepositoryError {

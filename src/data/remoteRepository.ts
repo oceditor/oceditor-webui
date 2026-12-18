@@ -28,29 +28,22 @@ import {
   type ServerInfo
 } from './repository'
 import { createRpcClient } from './wsClient'
+import { formatEndpoint, parseEndpoint } from './endpoint'
 
 export interface RemoteOptions {
   baseUrl: string
   token?: string
 }
 
-/** 允许 http(s) 与 ws(s) 输入，统一去掉末尾斜杠。 */
-function normalizeBaseUrl(input: string): string {
-  const trimmed = input.trim().replace(/\/+$/, '')
-  if (!/^(https?|wss?):\/\//i.test(trimmed)) {
-    throw new RepositoryError('服务器地址必须以 http(s):// 或 ws(s):// 开头', 'invalid_url')
-  }
-  return trimmed
-}
-
 export function createRemoteRepository(options: RemoteOptions): Repository {
-  const baseUrl = normalizeBaseUrl(options.baseUrl)
+  const target = parseEndpoint(options.baseUrl)
+  const baseUrl = formatEndpoint(target)
   const client = createRpcClient({ baseUrl, token: options.token })
   const objectUrls = new Map<string, string>()
 
   const repository: Repository = {
     mode: 'remote',
-    label: baseUrl.replace(/^(https?|wss?):\/\//, ''),
+    label: `${target.host}:${target.port}`,
 
     async listProjects() {
       return client.call<ProjectMeta[]>('projects.list', {})
