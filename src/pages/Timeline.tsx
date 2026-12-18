@@ -287,7 +287,7 @@ function TimelineView({ project }: { project: Project }) {
                     onClick={() => setFillId(event.id)}
                     className="chip transition hover:border-accent/50 hover:text-ink"
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-warning" />
                     {event.title}
                     <span className="text-[10px] text-accent">补日期</span>
                   </button>

@@ -144,9 +144,9 @@ export function Badge({
   const tones: Record<string, string> = {
     neutral: 'bg-raised text-muted',
     accent: 'bg-accent-soft text-accent',
-    success: 'bg-emerald-100 text-emerald-700',
-    danger: 'bg-red-100 text-red-700',
-    warning: 'bg-amber-100 text-amber-700'
+    success: 'bg-success-soft text-success',
+    danger: 'bg-danger-soft text-danger',
+    warning: 'bg-warning-soft text-warning'
   }
   return (
     <span className={cn('inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium', tones[tone])}>
@@ -202,7 +202,7 @@ export function Modal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px]" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-overlay/40 backdrop-blur-[1px]" />
         <Dialog.Content
           className={cn(
             'fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-xl border border-line bg-surface p-5 shadow-xl',

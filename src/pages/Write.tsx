@@ -540,10 +540,10 @@ export function DocumentEditorPage() {
                 className={cn(
                   'h-1.5 w-1.5 rounded-full',
                   saveTone === 'danger'
-                    ? 'bg-red-500'
+                    ? 'bg-danger'
                     : saveTone === 'warning'
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
+                      ? 'bg-warning'
+                      : 'bg-success'
                 )}
               />
               {saveLabel}

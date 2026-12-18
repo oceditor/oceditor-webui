@@ -32,7 +32,7 @@
   }
 
   .btn-primary {
-    @apply border-transparent bg-accent text-white hover:bg-accent/90;
+    @apply border-transparent bg-accent text-on-accent hover:bg-accent/90;
   }
 
   .btn-ghost {

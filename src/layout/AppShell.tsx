@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { useAppStore } from '../app/store'
+import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
 import { getWorkspaceHost } from '../host'
 import { CommandPalette } from '../components/CommandPalette'
 import { DataCheckGate } from '../components/DataCheckDialog'
@@ -42,10 +42,10 @@ function SaveIndicator() {
           className={cn(
             'mr-1 inline-block h-1.5 w-1.5 rounded-full',
             saveState === 'error'
-              ? 'bg-red-500'
+              ? 'bg-danger'
               : saveState === 'saved' || saveState === 'idle'
-                ? 'bg-emerald-500'
-                : 'bg-amber-500'
+                ? 'bg-success'
+                : 'bg-warning'
           )}
         />
         {label}
@@ -88,10 +88,10 @@ function PushIndicator() {
 
   const dot =
     syncState === 'conflict' || syncState === 'error' || syncState === 'offline'
-      ? 'bg-red-500'
+      ? 'bg-danger'
       : syncState === 'pending' || syncState === 'pushing'
-        ? 'bg-amber-500'
-        : 'bg-emerald-500'
+        ? 'bg-warning'
+        : 'bg-success'
 
   return (
     <button
@@ -172,7 +172,7 @@ export function AppShell() {
         <button
           type="button"
           aria-label="关闭导航"
-          className="fixed inset-0 z-20 bg-black/30 lg:hidden"
+          className="fixed inset-0 z-20 bg-overlay/40 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       ) : null}
@@ -185,7 +185,7 @@ export function AppShell() {
       >
         <div className="flex h-14 items-center gap-2 border-b border-line px-4">
           <Link to="/" className="flex min-w-0 items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-sm font-semibold text-white">
+            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-sm font-semibold text-on-accent">
               O
             </span>
             <span className="min-w-0">
@@ -222,10 +222,10 @@ export function AppShell() {
                 : '本地 · IndexedDB'}
             </span>
             <IconButton
-              label={theme === 'dark' ? '切换到浅色' : '切换到深色'}
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              label={`主题：${THEME_LABELS[theme]}（点击切换）`}
+              onClick={() => setTheme(cycleTheme(theme))}
             >
-              <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+              <Icon name={theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'settings'} />
             </IconButton>
           </div>
           <Link to="/settings" className="nav-item">
@@ -280,9 +280,9 @@ export function AppShell() {
             className={cn(
               'pointer-events-auto rounded-lg border px-3 py-2 text-left text-xs shadow-lg transition',
               toast.tone === 'error'
-                ? 'border-red-200 bg-red-50 text-red-800'
+                ? 'border-danger/30 bg-danger-soft text-danger'
                 : toast.tone === 'success'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  ? 'border-success/30 bg-success-soft text-success'
                   : 'border-line bg-surface text-ink'
             )}
           >

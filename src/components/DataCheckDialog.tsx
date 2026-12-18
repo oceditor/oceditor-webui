@@ -60,7 +60,7 @@ export function DataCheckGate() {
       <ul className="mt-3 max-h-64 space-y-1.5 overflow-auto text-xs">
         {report.issues.slice(0, 30).map((issue) => (
           <li key={issue.id} className="rounded border border-line bg-raised/60 px-2 py-1.5">
-            <span className={issue.safe ? 'text-emerald-600' : 'text-amber-600'}>
+            <span className={issue.safe ? 'text-success' : 'text-warning'}>
               {issue.safe ? '可修复' : '需确认'}
             </span>
             <span className="mx-1.5 text-muted">·</span>

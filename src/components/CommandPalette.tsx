@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createCharacter, createDocument, createWorldEntry, searchEntities, type EntityKind } from '@oceditor/core'
-import { useAppStore } from '../app/store'
+import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
 import { Icon, Input, Modal, cn } from './ui'
 
 interface PaletteItem {
@@ -157,8 +157,8 @@ export function CommandPalette({
       {
         id: 'cmd-theme',
         group: '命令',
-        title: '切换主题',
-        run: () => setTheme(theme === 'dark' ? 'light' : 'dark')
+        title: `切换主题（当前：${THEME_LABELS[theme]}）`,
+        run: () => setTheme(cycleTheme(theme))
       }
     ]
 

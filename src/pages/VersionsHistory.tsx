@@ -74,7 +74,7 @@ function FieldDiff({ change }: { change: EntityChangeRecord }) {
             <p className="break-all text-danger line-through decoration-danger/40">{field.before || '（空）'}</p>
           ) : null}
           {field.after !== undefined ? (
-            <p className="break-all text-emerald-600">{field.after || '（空）'}</p>
+            <p className="break-all text-success">{field.after || '（空）'}</p>
           ) : null}
         </li>
       ))}

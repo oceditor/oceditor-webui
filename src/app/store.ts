@@ -252,7 +252,7 @@ function saveConnection(connection: ConnectionState): void {
   }
 }
 
-function loadTheme(): ThemeMode {
+export function loadTheme(): ThemeMode {
   const raw = localStorage.getItem(THEME_KEY)
   return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system'
 }
@@ -286,10 +286,33 @@ function saveSyncSettings(settings: SyncSettings): void {
   }
 }
 
+export const THEME_LABELS: Record<ThemeMode, string> = {
+  light: '浅色',
+  dark: '深色',
+  system: '跟随系统'
+}
+
+/** 三态循环：浅色 → 深色 → 跟随系统。 */
+export function cycleTheme(theme: ThemeMode): ThemeMode {
+  return theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light'
+}
+
+let disposeSystemTheme: (() => void) | null = null
+
 export function applyTheme(theme: ThemeMode): void {
   const root = document.documentElement
-  const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-  root.dataset.theme = dark ? 'dark' : 'light'
+  disposeSystemTheme?.()
+  disposeSystemTheme = null
+  const query = window.matchMedia('(prefers-color-scheme: dark)')
+  const render = () => {
+    const dark = theme === 'dark' || (theme === 'system' && query.matches)
+    root.dataset.theme = dark ? 'dark' : 'light'
+  }
+  render()
+  if (theme !== 'system') return
+  const onChange = () => render()
+  query.addEventListener('change', onChange)
+  disposeSystemTheme = () => query.removeEventListener('change', onChange)
 }
 
 function repoFor(connection: ConnectionState): Repository {
@@ -1479,6 +1502,7 @@ export const useAppStore = create<AppState>((set, get) => {
     setTheme(theme) {
       localStorage.setItem(THEME_KEY, theme)
       applyTheme(theme)
+      getWorkspaceHost().onThemeChange?.(theme)
       set({ theme })
     },
 

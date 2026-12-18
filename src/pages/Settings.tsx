@@ -72,19 +72,20 @@ const COLOR_PALETTE = [
   'blue'
 ] as const
 
+/** 用户为分类/类型选的内容色，保持原色；只补一圈不透明的描边保证深色下也可分辨。 */
 const COLOR_CLASSES: Record<string, string> = {
-  teal: 'bg-teal-500',
-  rose: 'bg-rose-500',
-  amber: 'bg-amber-500',
-  violet: 'bg-violet-500',
-  orange: 'bg-orange-500',
-  sky: 'bg-sky-500',
-  stone: 'bg-stone-500',
-  slate: 'bg-slate-500',
-  red: 'bg-red-500',
-  pink: 'bg-pink-500',
-  emerald: 'bg-emerald-500',
-  blue: 'bg-blue-500'
+  teal: 'bg-teal-500 ring-1 ring-line',
+  rose: 'bg-rose-500 ring-1 ring-line',
+  amber: 'bg-amber-500 ring-1 ring-line',
+  violet: 'bg-violet-500 ring-1 ring-line',
+  orange: 'bg-orange-500 ring-1 ring-line',
+  sky: 'bg-sky-500 ring-1 ring-line',
+  stone: 'bg-stone-500 ring-1 ring-line',
+  slate: 'bg-slate-500 ring-1 ring-line',
+  red: 'bg-red-500 ring-1 ring-line',
+  pink: 'bg-pink-500 ring-1 ring-line',
+  emerald: 'bg-emerald-500 ring-1 ring-line',
+  blue: 'bg-blue-500 ring-1 ring-line'
 }
 
 const EXPORT_OPTIONS: ReadonlyArray<{ format: ExportFormat; label: string }> = [

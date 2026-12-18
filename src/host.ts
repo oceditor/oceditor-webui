@@ -1,3 +1,5 @@
+import type { ThemeMode } from './app/store'
+
 export type WorkspaceHostMode = 'browser' | 'desktop'
 
 export interface WorkspaceConnection {
@@ -15,6 +17,8 @@ export interface WorkspaceHost {
   openDiagnostics?(): void
   /** 桌面宿主由 preload 提供；浏览器宿主可省略（沿用 URL 参数 / localStorage）。 */
   getInitialConnection?(): Promise<WorkspaceConnection | null>
+  /** 主题变化时通知宿主（桌面端用于同步原生窗口底色）。 */
+  onThemeChange?(theme: ThemeMode): void
 }
 
 const defaultHost: WorkspaceHost = {

@@ -1,5 +1,5 @@
 export { WorkspaceApp } from './WorkspaceApp'
-export { applyTheme, useAppStore } from './app/store'
+export { applyTheme, cycleTheme, loadTheme, THEME_LABELS, useAppStore } from './app/store'
 export {
   formatEndpoint,
   parseEndpoint,

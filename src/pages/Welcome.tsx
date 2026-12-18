@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useAppStore } from '../app/store'
+import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
 import { getWorkspaceHost } from '../host'
 import { errorMessage } from '../data/repository'
 import { formatRelative } from '../lib/format'
@@ -106,7 +106,7 @@ export function WelcomePage() {
   return (
     <div className="min-h-screen bg-bg text-ink">
       <header className="mx-auto flex max-w-6xl items-center gap-3 px-5 py-5">
-        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-base font-semibold text-white">
+        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-base font-semibold text-on-accent">
           O
         </span>
         <div className="min-w-0">
@@ -118,10 +118,10 @@ export function WelcomePage() {
             {connection.mode === 'remote' ? `${host.connectionLabel} · ${connection.url}` : '本地 · IndexedDB'}
           </Badge>
           <IconButton
-            label={theme === 'dark' ? '切换到浅色' : '切换到深色'}
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            label={`主题：${THEME_LABELS[theme]}（点击切换）`}
+            onClick={() => setTheme(cycleTheme(theme))}
           >
-            <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+            <Icon name={theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'settings'} />
           </IconButton>
           <Link to="/settings" className="btn btn-sm">
             <Icon name="settings" />

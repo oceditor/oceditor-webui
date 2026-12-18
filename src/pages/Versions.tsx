@@ -434,11 +434,11 @@ export function VersionsPage() {
                         return (
                           <tr key={collection.key}>
                             <td className="px-3 py-2 text-ink">{collection.label}</td>
-                            <td className="px-3 py-2 text-right text-emerald-600">
+                            <td className="px-3 py-2 text-right text-success">
                               {stat?.added ?? 0}
                             </td>
                             <td className="px-3 py-2 text-right text-danger">{stat?.removed ?? 0}</td>
-                            <td className="px-3 py-2 text-right text-amber-600">
+                            <td className="px-3 py-2 text-right text-warning">
                               {stat?.modified ?? 0}
                             </td>
                           </tr>
