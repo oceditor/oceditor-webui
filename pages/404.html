@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>OCEditor</title>
+    <script>
+      // GitHub Pages 兜底：未知路径回到应用入口（应用使用 HashRouter）
+      var target = new URL('./index.html' + location.search + location.hash, location.href)
+      location.replace(target.toString())
+    </script>
+  </head>
+  <body>
+    <noscript>
+      <p>请返回 <a href="./index.html">OCEditor 首页</a>。</p>
+    </noscript>
+  </body>
+</html>
