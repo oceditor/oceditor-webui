@@ -1,0 +1,26 @@
+# OCEditor WebUI
+
+OCEditor WebUI 是 OCEditor 的浏览器端工作台，用于原创角色（OC）与世界观创作。
+
+它基于共享包 `@oceditor/workspace` 构建，并与该 workspace 配套使用：角色、世界观、关系图谱、时间线、地图、正文写作、素材库和版本历史等核心页面、组件、状态管理、数据访问与样式均由 `@oceditor/workspace` 提供，领域模型与数据能力来自 `@oceditor/core`；本包只负责浏览器宿主装配与连接模式适配。
+
+WebUI 是一个纯静态 SPA，支持两种使用方式：
+
+- **本地模式**：数据保存在浏览器 IndexedDB 中，无需服务端。
+- **远程模式**：连接用户自行部署的 OCEditor Server，进行跨设备保存与同步。
+
+`@oceditor/workspace` 同时也被 OCEditor 桌面端复用，因此 WebUI 与桌面端共享同一套工作台功能。
+
+## 外部访问
+
+[https://oceditor.github.io/oceditor-webui](https://oceditor.github.io/oceditor-webui)
+
+## 无法访问站点时的替代方案
+
+在仓库根目录执行以下一行命令，启动仓库内预构建的静态站点，然后访问 `http://localhost:4173`：
+
+```bash
+npx --yes serve@14 pages --listen 4173
+```
+
+> 本仓库是独立的静态发布仓库，`pages/` 为预构建产物；完整源码的开发与构建需在包含 `oceditor-workspace` 和 `oceditor-core` 的 OCEditor pnpm monorepo 中进行。
