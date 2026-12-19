@@ -118,6 +118,56 @@ function PushIndicator() {
   )
 }
 
+function ConnectionIndicator() {
+  const connection = useAppStore((state) => state.connection)
+  const status = useAppStore((state) => state.connectionStatus)
+  const issue = useAppStore((state) => state.connectionIssue)
+  const reconnectNow = useAppStore((state) => state.reconnectNow)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (status?.state !== 'reconnecting') return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [status?.state, status?.attempt])
+
+  if (connection.mode === 'local') return null
+  if (!status || status.state === 'connected') return null
+
+  if (status.state === 'reconnecting') {
+    const seconds = status.nextRetryAt
+      ? Math.max(0, Math.ceil((status.nextRetryAt - now) / 1000))
+      : 0
+    return (
+      <button
+        type="button"
+        onClick={() => void reconnectNow().catch(() => undefined)}
+        title="点击立即重试，不必等退避"
+        className="flex items-center gap-1"
+      >
+        <Badge tone="warning">
+          <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-warning" />
+          重连 {status.attempt}/{status.maxAttempts} · {seconds}s
+        </Badge>
+      </button>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void reconnectNow().catch(() => undefined)}
+      title={issue ? `${issue.title}：${issue.detail} ${issue.hint}` : '连接已断开，点击重试'}
+      className="flex items-center gap-1"
+    >
+      <Badge tone="danger">
+        <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-danger" />
+        连接已断开
+      </Badge>
+    </button>
+  )
+}
+
 export function AppShell() {
   const { pid } = useParams<{ pid: string }>()
   const navigate = useNavigate()
@@ -253,6 +303,7 @@ export function AppShell() {
           </button>
           <div className="ml-auto flex items-center gap-2">
             <SaveIndicator />
+            <ConnectionIndicator />
             <PushIndicator />
             {project ? (
               <IconButton label="导出工程" onClick={() => void useAppStore.getState().exportProject('oce')}>

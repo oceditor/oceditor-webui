@@ -47,12 +47,23 @@ import {
 import { createLocalRepository } from '../data/localRepository'
 import { createRemoteRepository } from '../data/remoteRepository'
 import { formatEndpoint, parseEndpoint } from '../data/endpoint'
+import {
+  classifyConnectionIssue,
+  formatConnectionIssue,
+  hasRecentCspViolation,
+  startCspWatch,
+  type ConnectionIssue,
+  type ServerProbe
+} from '../data/connectionIssue'
+import { createTokenVault, type VaultPersistence } from '../data/tokenVault'
+import { inspectChannel, type ChannelSecurity } from '../data/transportSecurity'
 import { getWorkspaceHost } from '../host'
 import { applyCommitHooks, configureModNotifier, initializeMods } from '../mod/runtime'
 import {
   RepositoryError,
   errorMessage,
   type CommitListItem,
+  type ConnectionStatusDetail,
   type ExportFormat,
   type Repository,
   type ServerInfo
@@ -108,9 +119,17 @@ interface AppState {
   theme: ThemeMode
   sidebarOpen: boolean
   toasts: Toast[]
+  /** 最近一次连接失败的归因结果（含原始错误码与建议）。 */
+  connectionIssue: ConnectionIssue | null
+  /** 最近一次连接状态变化明细（重连次数、下次重试时间）。 */
+  connectionStatus: ConnectionStatusDetail | null
+  /** 口令落盘方式：加密落盘 / 仅内存。 */
+  tokenPersistence: VaultPersistence | null
 
   bootstrap(): Promise<void>
   connect(url: string, token: string): Promise<void>
+  /** 立即重试连接（跳过退避等待）。 */
+  reconnectNow(): Promise<void>
   disconnect(): void
   refreshProjects(): Promise<void>
   createProject(name: string, description?: string): Promise<ProjectMeta>
@@ -231,6 +250,8 @@ function saveBranchId(projectId: string, branchId: string): void {
   }
 }
 
+const tokenVault = createTokenVault()
+
 function loadConnection(): ConnectionState {
   try {
     const raw = localStorage.getItem(CONNECTION_KEY)
@@ -247,10 +268,33 @@ function loadConnection(): ConnectionState {
 
 function saveConnection(connection: ConnectionState): void {
   try {
-    localStorage.setItem(CONNECTION_KEY, JSON.stringify(connection))
+    // 只落盘模式与地址；口令交给 tokenVault 加密保管，localStorage 里不留明文
+    localStorage.setItem(
+      CONNECTION_KEY,
+      JSON.stringify({ mode: connection.mode, url: connection.url })
+    )
   } catch {
     // localStorage 不可用时保持内存态
   }
+  if (connection.mode === 'remote' && connection.url) {
+    if (connection.token) void tokenVault.save(connection.url, connection.token)
+    else void tokenVault.clear(connection.url)
+  }
+}
+
+/** 读取连接信息并补上口令：先把旧的明文 token 迁进加密保管，再从保管库取回。 */
+async function hydrateConnection(): Promise<ConnectionState> {
+  const stored = loadConnection()
+  if (stored.mode !== 'remote' || !stored.url) return stored
+  let token = stored.token
+  if (token) {
+    // 旧版本把 token 明文写在 localStorage：立刻改成密文并重写配置
+    await tokenVault.save(stored.url, token)
+    saveConnection({ ...stored })
+  } else {
+    token = (await tokenVault.load(stored.url)) ?? ''
+  }
+  return { ...stored, token }
 }
 
 export function loadTheme(): ThemeMode {
@@ -327,10 +371,10 @@ let disposeConnectionWatch: (() => void) | null = null
 /** 远程仓库断线/重连时同步顶栏状态；本地仓库不实现该能力。 */
 function bindConnectionWatch(
   repo: Repository,
-  onState: (state: 'connected' | 'disconnected' | 'reconnecting') => void
+  onStatus: (state: 'connected' | 'disconnected' | 'reconnecting', detail: ConnectionStatusDetail) => void
 ): void {
   disposeConnectionWatch?.()
-  disposeConnectionWatch = repo.onConnectionStateChange?.(onState) ?? null
+  disposeConnectionWatch = repo.onConnectionStateChange?.(onStatus) ?? null
 }
 
 async function loadSearchIndex(repo: Repository, project: Project): Promise<SearchIndex> {
@@ -432,6 +476,28 @@ function pendingCount(): number {
 
 function hasPending(): boolean {
   return pendingCount() > 0
+}
+
+/** 把任意连接错误归因成可展示的结论（保留原始错误码）。 */
+function classifyFailure(error: unknown, url: string, token: string): ConnectionIssue {
+  let channel: ChannelSecurity | undefined
+  try {
+    channel = inspectChannel(url)
+  } catch {
+    channel = undefined
+  }
+  const details =
+    error instanceof RepositoryError && error.details && typeof error.details === 'object'
+      ? (error.details as { probe?: ServerProbe })
+      : null
+  return classifyConnectionIssue({
+    error,
+    url,
+    tokenProvided: Boolean(token.trim()),
+    ...(channel ? { channel } : {}),
+    ...(details?.probe ? { probe: details.probe } : {}),
+    cspViolation: hasRecentCspViolation()
+  })
 }
 
 function clearDiffAccumulators(): void {
@@ -705,9 +771,47 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   }
 
+  /** 连接状态订阅：重连过程与结果都要能看见，不允许静默重试。 */
+  const handleConnectionStatus = (
+    state: 'connected' | 'disconnected' | 'reconnecting',
+    detail: ConnectionStatusDetail
+  ): void => {
+    const current = get()
+    set({ connectionStatus: detail })
+    if (state === 'connected') {
+      set({
+        syncState: current.conflict ? 'conflict' : current.pendingCount > 0 ? 'pending' : 'synced',
+        connectionIssue: null
+      })
+      return
+    }
+    if (state === 'reconnecting') {
+      set({ syncState: 'offline' })
+      if (detail.attempt === 1) {
+        get().toast(
+          `连接已断开，${Math.max(1, Math.round(detail.delayMs / 1000))} 秒后自动重连（1/${detail.maxAttempts}）`,
+          'info'
+        )
+      }
+      return
+    }
+    set({ syncState: 'offline' })
+    if (!detail.gaveUp) return
+    const issue = classifyFailure(
+      new RepositoryError('重连已停止', detail.errorCode ?? 'network_error', undefined, {
+        ...(detail.closeCode !== undefined ? { closeCode: detail.closeCode } : {})
+      }),
+      current.connection.url,
+      current.connection.token
+    )
+    set({ connectionIssue: issue })
+    get().toast(`重连已停止：${formatConnectionIssue(issue)}`, 'error')
+  }
+
   const bootstrap = async () => {
     const theme = loadTheme()
     applyTheme(theme)
+    startCspWatch()
     await initializeMods()
     const host = getWorkspaceHost()
     if (host.mode === 'desktop') {
@@ -719,27 +823,14 @@ export const useAppStore = create<AppState>((set, get) => {
       const connection: ConnectionState = { mode: 'remote', url: provided.url, token: provided.token }
       const repo = createRemoteRepository({ baseUrl: connection.url, token: connection.token })
       let serverInfo: ServerInfo | null = null
+      let issue: ConnectionIssue | null = null
       try {
         serverInfo = await repo.testConnection()
-      } catch {
+      } catch (error) {
         // 启动门已确认服务就绪；这里失败按离线处理，由连接状态订阅恢复。
+        issue = classifyFailure(error, connection.url, connection.token)
       }
-      bindConnectionWatch(repo, (state) => {
-        if (state === 'disconnected') {
-          set({ syncState: 'offline' })
-          return
-        }
-        if (state === 'connected') {
-          const current = get()
-          set({
-            syncState: current.conflict
-              ? 'conflict'
-              : current.pendingCount > 0
-                ? 'pending'
-                : 'synced'
-          })
-        }
-      })
+      bindConnectionWatch(repo, handleConnectionStatus)
       set({
         connection,
         repo,
@@ -747,12 +838,13 @@ export const useAppStore = create<AppState>((set, get) => {
         theme,
         syncSettings: loadSyncSettings(),
         syncState: serverInfo ? 'synced' : 'offline',
+        connectionIssue: issue,
         ready: true
       })
       await get().refreshProjects()
       return
     }
-    let connection = loadConnection()
+    let connection = await hydrateConnection()
     const params = new URLSearchParams(location.search)
     const serverParam = params.get('server')
     if (serverParam) {
@@ -772,6 +864,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
     let repo = parseError ? createLocalRepository() : repoFor(connection)
+    let connectionIssue: ConnectionIssue | null = null
     if (connection.mode === 'remote') {
       try {
         const info = await repo.testConnection()
@@ -779,36 +872,30 @@ export const useAppStore = create<AppState>((set, get) => {
       } catch (error) {
         repo.dispose()
         const failedUrl = connection.url
+        connectionIssue = classifyFailure(error, failedUrl, connection.token)
         connection = serverParam
           ? { mode: 'local', url: '', token: '' }
           : { mode: 'local', url: connection.url, token: connection.token }
         saveConnection(connection)
         repo = createLocalRepository()
-        get().toast(`无法连接 ${failedUrl}，已回到本地模式：${errorMessage(error)}`, 'error')
+        get().toast(formatConnectionIssue(connectionIssue), 'error')
       }
     }
     if (parseError) {
-      get().toast(`无法连接 ${connection.url}，已回到本地模式：${errorMessage(parseError)}`, 'error')
+      connectionIssue = classifyFailure(parseError, connection.url, connection.token)
+      get().toast(formatConnectionIssue(connectionIssue), 'error')
     }
     if (repo.mode === 'remote') {
-      bindConnectionWatch(repo, (state) => {
-        if (state === 'disconnected') {
-          set({ syncState: 'offline' })
-          return
-        }
-        if (state === 'connected') {
-          const current = get()
-          set({
-            syncState: current.conflict
-              ? 'conflict'
-              : current.pendingCount > 0
-                ? 'pending'
-                : 'synced'
-          })
-        }
-      })
+      bindConnectionWatch(repo, handleConnectionStatus)
     }
-    set({ connection, repo, theme, syncSettings: loadSyncSettings(), ready: true })
+    set({
+      connection,
+      repo,
+      theme,
+      syncSettings: loadSyncSettings(),
+      connectionIssue,
+      ready: true
+    })
     await get().refreshProjects()
   }
 
@@ -836,31 +923,35 @@ export const useAppStore = create<AppState>((set, get) => {
     theme: loadTheme(),
     sidebarOpen: false,
     toasts: [],
+    connectionIssue: null,
+    connectionStatus: null,
+    tokenPersistence: null,
 
     bootstrap,
 
     async connect(url: string, token: string) {
       // 先解析：地址不合法时立刻失败，并把原始输入带进错误提示。
-      const canonicalUrl = formatEndpoint(parseEndpoint(url))
+      let canonicalUrl: string
+      try {
+        canonicalUrl = formatEndpoint(parseEndpoint(url))
+      } catch (error) {
+        set({ connectionIssue: classifyFailure(error, url, token) })
+        throw error
+      }
       const previous = get().repo
       const repo = createRemoteRepository({ baseUrl: canonicalUrl, token })
-      const info = await repo.testConnection()
+      let info: ServerInfo
+      try {
+        info = await repo.testConnection()
+      } catch (error) {
+        repo.dispose()
+        set({ connectionIssue: classifyFailure(error, canonicalUrl, token) })
+        throw error
+      }
       if (previous.mode === 'local') previous.dispose()
       const connection: ConnectionState = { mode: 'remote', url: canonicalUrl, token }
       saveConnection(connection)
-      bindConnectionWatch(repo, (state) => {
-        if (state === 'disconnected') set({ syncState: 'offline' })
-        else if (state === 'connected') {
-          const current = get()
-          set({
-            syncState: current.conflict
-              ? 'conflict'
-              : current.pendingCount > 0
-                ? 'pending'
-                : 'synced'
-          })
-        }
-      })
+      bindConnectionWatch(repo, handleConnectionStatus)
       resetPending()
       set({
         connection,
@@ -874,10 +965,25 @@ export const useAppStore = create<AppState>((set, get) => {
         pendingCount: 0,
         conflict: null,
         lastPushedAt: null,
-        searchIndex: null
+        searchIndex: null,
+        connectionIssue: null,
+        tokenPersistence: tokenVault.persistence()
       })
       await get().refreshProjects()
       get().toast(`已连接 ${info.url}（v${info.version}）`, 'success')
+    },
+
+    async reconnectNow() {
+      const { repo, connection } = get()
+      if (repo.mode !== 'remote' || !repo.reconnect) return
+      try {
+        const info = await repo.reconnect()
+        set({ serverInfo: info, connectionIssue: null })
+        get().toast(`已重新连接 ${info.url}`, 'success')
+      } catch (error) {
+        set({ connectionIssue: classifyFailure(error, connection.url, connection.token) })
+        throw error
+      }
     },
 
     disconnect() {
@@ -908,7 +1014,9 @@ export const useAppStore = create<AppState>((set, get) => {
         pendingCount: 0,
         conflict: null,
         lastPushedAt: null,
-        searchIndex: null
+        searchIndex: null,
+        connectionIssue: null,
+        connectionStatus: null
       })
       void get().refreshProjects()
       get().toast('已断开服务器，回到本地模式', 'info')

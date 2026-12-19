@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
 import { getWorkspaceHost } from '../host'
 import { errorMessage } from '../data/repository'
+import { formatConnectionIssue } from '../data/connectionIssue'
+import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
 import { formatRelative } from '../lib/format'
 import {
   Badge,
@@ -32,6 +34,8 @@ export function WelcomePage() {
   const importProject = useAppStore((state) => state.importProject)
   const connect = useAppStore((state) => state.connect)
   const toast = useAppStore((state) => state.toast)
+  const connectionIssue = useAppStore((state) => state.connectionIssue)
+  const reconnectNow = useAppStore((state) => state.reconnectNow)
   const theme = useAppStore((state) => state.theme)
   const setTheme = useAppStore((state) => state.setTheme)
 
@@ -48,6 +52,11 @@ export function WelcomePage() {
   useEffect(() => {
     if (projectTab === 'trash') void refreshTrashedProjects()
   }, [projectTab, refreshTrashedProjects])
+
+  // 口令由加密保管库异步读回，连接信息变化时同步到表单
+  useEffect(() => {
+    setToken(connection.token)
+  }, [connection.token])
 
   const open = (id: string) => navigate(`/p/${id}/overview`)
 
@@ -97,7 +106,8 @@ export function WelcomePage() {
     try {
       await connect(url.trim(), token.trim())
     } catch (error) {
-      toast(`连接失败：${errorMessage(error)}`, 'error')
+      const issue = useAppStore.getState().connectionIssue
+      toast(issue ? formatConnectionIssue(issue) : `连接失败：${errorMessage(error)}`, 'error')
     } finally {
       setConnecting(false)
     }
@@ -277,7 +287,7 @@ export function WelcomePage() {
                   onChange={(event) => setUrl(event.target.value)}
                 />
               </Field>
-              <Field label="Token（可选）" hint="Token 仅保存在本机浏览器 localStorage。">
+              <Field label="Token（可选）" hint="口令加密保存在本机；明文连接（ws://）下不会发送凭证。">
                 <Input
                   type="password"
                   value={token}
@@ -285,6 +295,13 @@ export function WelcomePage() {
                   onChange={(event) => setToken(event.target.value)}
                 />
               </Field>
+              <ConnectionIssuePanel
+                issue={connectionIssue}
+                retrying={connecting}
+                onRetry={() => {
+                  void reconnectNow().catch(() => undefined)
+                }}
+              />
               <Button variant="primary" disabled={connecting || !url.trim()} onClick={() => void submitConnect()}>
                 {connecting ? '连接中…' : '测试连接并切换'}
               </Button>

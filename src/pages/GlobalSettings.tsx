@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { useAppStore, type ThemeMode } from '../app/store'
 import { getWorkspaceHost } from '../host'
 import { RepositoryError, errorMessage, type BackupList } from '../data/repository'
+import { formatConnectionIssue } from '../data/connectionIssue'
+import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
 import { formatBytes } from '../lib/format'
 import {
   Badge,
@@ -68,6 +70,10 @@ export function GlobalSettingsPage() {
   const serverInfo = useAppStore((state) => state.serverInfo)
   const connect = useAppStore((state) => state.connect)
   const disconnect = useAppStore((state) => state.disconnect)
+  const connectionIssue = useAppStore((state) => state.connectionIssue)
+  const connectionStatus = useAppStore((state) => state.connectionStatus)
+  const reconnectNow = useAppStore((state) => state.reconnectNow)
+  const tokenPersistence = useAppStore((state) => state.tokenPersistence)
   const theme = useAppStore((state) => state.theme)
   const setTheme = useAppStore((state) => state.setTheme)
   const repo = useAppStore((state) => state.repo)
@@ -207,7 +213,8 @@ export function GlobalSettingsPage() {
     try {
       await connect(trimmed, token.trim())
     } catch (error) {
-      toast(`连接失败：${errorMessage(error)}`, 'error')
+      const issue = useAppStore.getState().connectionIssue
+      toast(issue ? formatConnectionIssue(issue) : `连接失败：${errorMessage(error)}`, 'error')
     } finally {
       setConnecting(false)
     }
@@ -273,9 +280,30 @@ export function GlobalSettingsPage() {
                   </Field>
                 </div>
                 <p className="text-xs leading-relaxed text-muted">
-                  Token 仅保存在本机浏览器
-                  localStorage，不会上传到其他位置。切换数据源后，可能需要重新打开工程以载入对应数据。
+                  Token 加密保存在本机（AES-GCM + 不可导出密钥）；
+                  {tokenPersistence === 'memory'
+                    ? '当前环境无法加密落盘，口令只保留在本次会话内存中，刷新后需重新填写。'
+                    : '刷新页面后自动恢复。明文 ws:// 连接下不会发送口令，只有 wss 或本机回环才允许鉴权。'}
+                  切换数据源后，可能需要重新打开工程以载入对应数据。
                 </p>
+
+                <ConnectionIssuePanel
+                  issue={connectionIssue}
+                  retrying={connecting}
+                  onRetry={() => {
+                    void reconnectNow().catch(() => undefined)
+                  }}
+                />
+
+                {connectionStatus?.state === 'reconnecting' ? (
+                  <p className="rounded-lg bg-raised px-3 py-2 text-xs leading-relaxed text-muted">
+                    正在自动重连：第 {connectionStatus.attempt}/{connectionStatus.maxAttempts} 次，
+                    {connectionStatus.nextRetryAt
+                      ? `约 ${Math.max(0, Math.ceil((connectionStatus.nextRetryAt - Date.now()) / 1000))} 秒后`
+                      : '即将'}
+                    重试。编辑内容仍在本地草稿中，不会丢失。
+                  </p>
+                ) : null}
 
                 <div className="flex flex-wrap gap-2">
                   <Button
