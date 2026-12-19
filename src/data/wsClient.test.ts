@@ -171,6 +171,7 @@ function client(token?: string) {
   return createRpcClient({
     baseUrl: 'https://example.com:4318',
     token,
+    protocol: 'v1',
     WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
   })
 }
@@ -192,7 +193,11 @@ describe('rpc client', () => {
   it('握手后返回服务器信息并按 id 并发配对', async () => {
     const rpc = client('secret')
     const hello = await rpc.connect()
-    expect(hello).toMatchObject({ url: 'https://example.com:4318', version: '0.2.0', apiVersion: 1 })
+    expect(hello).toMatchObject({
+      url: 'https://example.com:4318',
+      version: '0.2.0',
+      apiVersion: 1
+    })
 
     const [a, b] = await Promise.all([
       rpc.call<Array<{ id: string }>>('projects.list', {}),

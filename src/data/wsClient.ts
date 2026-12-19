@@ -14,6 +14,7 @@ import {
 } from '@oceditor/core'
 import { RepositoryError, type ConnectionState, type ServerInfo } from './repository'
 import { parseEndpoint, toSocketUrl } from './endpoint'
+import { createV2RpcClient } from './v2Client'
 
 const HANDSHAKE_TIMEOUT = 10_000
 const REQUEST_TIMEOUT = 30_000
@@ -22,9 +23,13 @@ const HEARTBEAT_INTERVAL = 20_000
 const BACKPRESSURE_BYTES = 4 * 1024 * 1024
 const MAX_RECONNECT_DELAY = 30_000
 
+export type WireProtocol = 'auto' | 'v1' | 'v2'
+
 export interface RpcClientOptions {
   baseUrl: string
   token?: string
+  /** 默认 auto：先尝试 v2，失败后回退 v1（v1 保留到 M6）。 */
+  protocol?: WireProtocol
   /** 测试可注入替代实现。 */
   WebSocketImpl?: typeof WebSocket
 }
@@ -96,7 +101,7 @@ function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
   return merged
 }
 
-export function createRpcClient(options: RpcClientOptions): RpcClient {
+export function createV1RpcClient(options: RpcClientOptions): RpcClient {
   const wsUrl = toWsUrl(options.baseUrl)
   const token = options.token?.trim() ?? ''
   const Impl = options.WebSocketImpl ?? WebSocket
@@ -213,7 +218,9 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
       const bytes = stream ? concatChunks(stream.chunks, total) : new Uint8Array()
       const meta = stream?.meta
       entry.resolve({
-        blob: new Blob([bytes as unknown as BlobPart], { type: meta?.mime ?? 'application/octet-stream' }),
+        blob: new Blob([bytes as unknown as BlobPart], {
+          type: meta?.mime ?? 'application/octet-stream'
+        }),
         filename: meta?.filename ?? 'download',
         mime: meta?.mime ?? 'application/octet-stream'
       } satisfies DownloadedFile)
@@ -279,7 +286,7 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
           }
           if (frame.type === 'hello-ack') {
             const hello = frame.server as ServerHello
-            info = { url: options.baseUrl, ...hello }
+            info = { url: options.baseUrl, protocol: 'v1', ...hello }
             everConnected = true
             reconnectAttempts = 0
             startHeartbeat()
@@ -352,11 +359,7 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
     await connect()
   }
 
-  function requestEntry<T>(
-    id: string,
-    timeoutMs: number,
-    stream = false
-  ): Promise<T> {
+  function requestEntry<T>(id: string, timeoutMs: number, stream = false): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id)
@@ -431,7 +434,9 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
         await new Promise((resolve) => setTimeout(resolve, 5))
       }
       const end = Math.min(offset + CHUNK_SIZE, bytes.byteLength)
-      sendBinary(encodeChunkFrame({ id, seq: (offset / CHUNK_SIZE) | 0 }, bytes.subarray(offset, end)))
+      sendBinary(
+        encodeChunkFrame({ id, seq: (offset / CHUNK_SIZE) | 0 }, bytes.subarray(offset, end))
+      )
     }
     send({ v: 1, type: 'upload-end', id, size: bytes.byteLength, sha256 })
     return result
@@ -477,6 +482,126 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
           // 忽略
         }
       }
+    }
+  }
+}
+
+/**
+ * 按 protocol 选择实现；auto 先试 v2，失败后回退 v1。
+ * 协商只发生在首次连接，之后重连沿用已选定的实现。
+ */
+export function createRpcClient(options: RpcClientOptions): RpcClient {
+  switch (options.protocol ?? 'auto') {
+    case 'v1':
+      return createV1RpcClient(options)
+    case 'v2':
+      return createV2RpcClient(options)
+    default:
+      return createNegotiatingClient(options)
+  }
+}
+
+function createNegotiatingClient(options: RpcClientOptions): RpcClient {
+  let active: RpcClient | null = null
+  let attempting: RpcClient | null = null
+  let connectPromise: Promise<ServerInfo> | null = null
+  let closing = false
+  let unsubscribe: (() => void) | null = null
+  const listeners = new Set<(state: ConnectionState) => void>()
+
+  function bind(client: RpcClient): void {
+    unsubscribe?.()
+    unsubscribe = client.onStateChange((state) => {
+      for (const listener of listeners) {
+        try {
+          listener(state)
+        } catch {
+          // 忽略订阅者异常
+        }
+      }
+    })
+  }
+
+  async function connect(): Promise<ServerInfo> {
+    if (active) return active.connect()
+    if (connectPromise) return connectPromise
+    closing = false
+
+    connectPromise = negotiate().finally(() => {
+      connectPromise = null
+    })
+    return connectPromise
+  }
+
+  async function negotiate(): Promise<ServerInfo> {
+    const v2 = createV2RpcClient(options)
+    attempting = v2
+    try {
+      const info = await v2.connect()
+      if (closing) {
+        v2.close()
+        throw new RepositoryError('连接已关闭', 'network_error')
+      }
+      active = v2
+      attempting = null
+      bind(v2)
+      return info
+    } catch (error) {
+      v2.close()
+      if (closing) throw error
+      if (error instanceof RepositoryError && error.code === 'unauthorized') throw error
+    }
+
+    const v1 = createV1RpcClient(options)
+    attempting = v1
+    const info = await v1.connect()
+    if (closing) {
+      v1.close()
+      throw new RepositoryError('连接已关闭', 'network_error')
+    }
+    active = v1
+    attempting = null
+    bind(v1)
+    return info
+  }
+
+  async function ensure(): Promise<RpcClient> {
+    if (active) return active
+    await connect()
+    if (!active) throw new RepositoryError('连接未建立', 'network_error')
+    return active
+  }
+
+  return {
+    get info() {
+      return active?.info ?? null
+    },
+    connect,
+    async call(op, payload) {
+      const client = await ensure()
+      return client.call(op, payload)
+    },
+    async upload(op, payload, bytes) {
+      const client = await ensure()
+      return client.upload(op, payload, bytes)
+    },
+    async download(op, payload) {
+      const client = await ensure()
+      return client.download(op, payload)
+    },
+    onStateChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    close() {
+      closing = true
+      unsubscribe?.()
+      unsubscribe = null
+      active?.close()
+      attempting?.close()
+      active = null
+      attempting = null
+      connectPromise = null
     }
   }
 }

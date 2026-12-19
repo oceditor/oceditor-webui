@@ -27,18 +27,20 @@ import {
   type Repository,
   type ServerInfo
 } from './repository'
-import { createRpcClient } from './wsClient'
+import { createRpcClient, type WireProtocol } from './wsClient'
 import { formatEndpoint, parseEndpoint } from './endpoint'
 
 export interface RemoteOptions {
   baseUrl: string
   token?: string
+  /** 默认 auto：v2 优先，失败回退 v1。 */
+  protocol?: WireProtocol
 }
 
 export function createRemoteRepository(options: RemoteOptions): Repository {
   const target = parseEndpoint(options.baseUrl)
   const baseUrl = formatEndpoint(target)
-  const client = createRpcClient({ baseUrl, token: options.token })
+  const client = createRpcClient({ baseUrl, token: options.token, protocol: options.protocol })
   const objectUrls = new Map<string, string>()
 
   const repository: Repository = {
@@ -91,7 +93,8 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
         return await client.call<CommitResult>('commit.create', { id: projectId, batch })
       } catch (error) {
         if (error instanceof RepositoryError && error.code === 'revision_conflict') {
-          const current = (error.details as { currentRevision?: number } | undefined)?.currentRevision
+          const current = (error.details as { currentRevision?: number } | undefined)
+            ?.currentRevision
           throw new RevisionConflictError(batch.baseRevision, current ?? -1)
         }
         throw error
@@ -145,8 +148,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
 
     listBackups: () => client.call<BackupList>('backups.list', {}),
 
-    createBackup: (label) =>
-      client.call<BackupEntry>('backups.create', label ? { label } : {}),
+    createBackup: (label) => client.call<BackupEntry>('backups.create', label ? { label } : {}),
 
     async deleteBackup(id) {
       await client.call('backups.delete', { id })
@@ -236,7 +238,10 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
 
       const existing = (await repository.listProjects()).find((meta) => meta.id === projectId)
       if (existing && !overwrite) {
-        throw new RepositoryError(`工程「${existing.name}」已存在，请选择覆盖导入`, 'project_exists')
+        throw new RepositoryError(
+          `工程「${existing.name}」已存在，请选择覆盖导入`,
+          'project_exists'
+        )
       }
 
       if (isJson && project) {

@@ -308,6 +308,16 @@ export function GlobalSettingsPage() {
                   <dd className="font-mono text-ink">v{serverInfo.version}</dd>
                 </div>
                 <div className="flex justify-between gap-2">
+                  <dt className="text-muted">协议</dt>
+                  <dd className="text-ink">
+                    {serverInfo.protocol === 'v2'
+                      ? 'v2 · 二进制'
+                      : serverInfo.protocol === 'v1'
+                        ? 'v1 · JSON'
+                        : '—'}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
                   <dt className="text-muted">状态</dt>
                   <dd className="text-ink">{serverInfo.status}</dd>
                 </div>
