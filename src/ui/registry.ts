@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { ModTab } from '@oceditor/core'
+import type { ModCommand, ModTab } from '@oceditor/core'
 
 /** 侧边栏导航项：内置项 + 模组声明项共用同一结构。 */
 export interface NavItem {
@@ -61,7 +61,9 @@ export function registerModTabs(modId: string, tabs: readonly ModTab[]): void {
 }
 
 export function unregisterMod(modId: string): void {
-  if (registry.delete(modId)) rebuild()
+  let changed = registry.delete(modId)
+  if (unregisterModCommands(modId)) changed = true
+  if (changed) rebuild()
 }
 
 export function listNavItems(): NavItem[] {
@@ -88,4 +90,57 @@ export function findModTab(modId: string, tabId: string): ModTab | null {
 
 export function registeredModIds(): string[] {
   return [...registry.keys()]
+}
+
+/** 模组声明的命令：进入命令面板，执行时回到模组 WASM。 */
+export interface ModCommandItem {
+  modId: string
+  id: string
+  title: string
+  name: string
+}
+
+const commandRegistry = new Map<string, ModCommandItem[]>()
+const commandListeners = new Set<() => void>()
+let commandSnapshot: ModCommandItem[] = []
+
+function rebuildCommands(): void {
+  commandSnapshot = [...commandRegistry.values()].flat()
+  for (const listener of commandListeners) listener()
+}
+
+export function registerModCommands(modId: string, commands: readonly ModCommand[]): void {
+  if (commands.length === 0) {
+    commandRegistry.delete(modId)
+  } else {
+    commandRegistry.set(
+      modId,
+      commands.map((command) => ({
+        modId,
+        id: command.id,
+        title: command.titleKey,
+        name: command.action.name
+      }))
+    )
+  }
+  rebuildCommands()
+}
+
+export function unregisterModCommands(modId: string): boolean {
+  if (!commandRegistry.delete(modId)) return false
+  rebuildCommands()
+  return true
+}
+
+export function listModCommands(): ModCommandItem[] {
+  return commandSnapshot
+}
+
+export function subscribeModCommands(listener: () => void): () => void {
+  commandListeners.add(listener)
+  return () => commandListeners.delete(listener)
+}
+
+export function useModCommands(): ModCommandItem[] {
+  return useSyncExternalStore(subscribeModCommands, listModCommands, listModCommands)
 }

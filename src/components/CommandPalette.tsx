@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createCharacter, createDocument, createWorldEntry, searchEntities, type EntityKind } from '@oceditor/core'
 import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
+import { runModCommand } from '../mod/runtime'
+import { useModCommands } from '../ui/registry'
 import { Icon, Input, Modal, cn } from './ui'
 
 interface PaletteItem {
@@ -26,6 +28,7 @@ export function CommandPalette({
   const exportProject = useAppStore((state) => state.exportProject)
   const setTheme = useAppStore((state) => state.setTheme)
   const theme = useAppStore((state) => state.theme)
+  const modCommands = useModCommands()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
 
@@ -162,6 +165,29 @@ export function CommandPalette({
       }
     ]
 
+    for (const command of modCommands) {
+      commands.push({
+        id: `mod-${command.modId}-${command.id}`,
+        group: '模组',
+        title: command.title,
+        subtitle: command.modId,
+        run: () => {
+          void runModCommand(command.modId, command.name)
+            .then((text) => {
+              if (text) useAppStore.getState().toast(text, 'success')
+            })
+            .catch((error) => {
+              useAppStore
+                .getState()
+                .toast(
+                  `模组命令失败：${error instanceof Error ? error.message : String(error)}`,
+                  'error'
+                )
+            })
+        }
+      })
+    }
+
     const trimmed = query.trim().toLowerCase()
     const matchedCommands = trimmed
       ? commands.filter((item) => item.title.toLowerCase().includes(trimmed))
@@ -193,7 +219,7 @@ export function CommandPalette({
         )
     }))
     return [...hits, ...matchedCommands.filter((item) => item.group !== '跳转')]
-  }, [project, query, searchIndex, theme, navigate, updateEntity, exportProject, setTheme])
+  }, [project, query, searchIndex, theme, navigate, updateEntity, exportProject, setTheme, modCommands])
 
   useEffect(() => {
     setActive(0)
@@ -241,7 +267,7 @@ export function CommandPalette({
               )}
             >
               <span className="flex h-6 w-6 items-center justify-center rounded bg-surface text-muted">
-                <Icon name={item.group === '命令' ? 'command' : 'search'} size={13} />
+                <Icon name={item.group === '命令' || item.group === '模组' ? 'command' : 'search'} size={13} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-ink">{item.title}</span>

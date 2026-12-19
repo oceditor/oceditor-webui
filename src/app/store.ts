@@ -48,6 +48,7 @@ import { createLocalRepository } from '../data/localRepository'
 import { createRemoteRepository } from '../data/remoteRepository'
 import { formatEndpoint, parseEndpoint } from '../data/endpoint'
 import { getWorkspaceHost } from '../host'
+import { applyCommitHooks, configureModNotifier, initializeMods } from '../mod/runtime'
 import {
   RepositoryError,
   errorMessage,
@@ -587,7 +588,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const { connection, repo } = get()
     const snapshot = capturePending()
     const changes = collectChanges(project)
-    const batch: CommitBatch = {
+    const baseBatch: CommitBatch = {
       baseRevision: options.forceRevision ?? draftBaseRevision ?? project.revision,
       puts: Array.from(pendingPuts.values()),
       deletes: Array.from(pendingDeletes.values()),
@@ -599,6 +600,37 @@ export const useAppStore = create<AppState>((set, get) => {
         changes,
         ...(get().currentBranchId ? { branchId: get().currentBranchId! } : {})
       }
+    }
+
+    let batch = baseBatch
+    try {
+      const hooked = await applyCommitHooks(baseBatch, project.id)
+      if (hooked.aborted) {
+        // 钩子中止时保留待提交内容，避免用户修改被静默丢弃。
+        set({
+          saveState: hasPending() ? 'dirty' : 'saved',
+          saveError: null,
+          pendingCount: pendingCount()
+        })
+        get().toast(`提交被模组中止：${hooked.reason ?? '未说明原因'}`, 'error')
+        return 'error'
+      }
+      batch = hooked.batch
+      const known = new Set(changes.map((change) => `${change.kind}:${change.id}`))
+      for (const put of batch.puts) {
+        const key = `${put.kind}:${put.entity.id}`
+        if (known.has(key)) continue
+        const entity = put.entity as unknown as { name?: string; title?: string }
+        changes.push({
+          kind: put.kind,
+          id: put.entity.id,
+          label: entity.name ?? entity.title ?? put.entity.id,
+          action: 'added'
+        })
+        known.add(key)
+      }
+    } catch {
+      // 钩子基础设施异常不阻断用户提交，批次保持原样。
     }
     pendingPuts = new Map()
     pendingDeletes = new Map()
@@ -676,6 +708,7 @@ export const useAppStore = create<AppState>((set, get) => {
   const bootstrap = async () => {
     const theme = loadTheme()
     applyTheme(theme)
+    await initializeMods()
     const host = getWorkspaceHost()
     if (host.mode === 'desktop') {
       const provided = host.getInitialConnection ? await host.getInitialConnection() : null
@@ -1516,3 +1549,5 @@ export const useAppStore = create<AppState>((set, get) => {
 export function projectEntityCount(project: Project | null): number {
   return project ? countEntities(project) : 0
 }
+
+configureModNotifier((text, tone) => useAppStore.getState().toast(text, tone))

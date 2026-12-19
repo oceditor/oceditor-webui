@@ -4,7 +4,18 @@ import { useAppStore, type ThemeMode } from '../app/store'
 import { getWorkspaceHost } from '../host'
 import { RepositoryError, errorMessage, type BackupList } from '../data/repository'
 import { formatBytes } from '../lib/format'
-import { Badge, Button, Checkbox, Field, Icon, Input, PageHeader, Spinner, cn } from '../components/ui'
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Field,
+  Icon,
+  Input,
+  PageHeader,
+  Spinner,
+  cn
+} from '../components/ui'
+import { ModManager } from '../components/ModManager'
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemeMode; label: string; icon: string }> = [
   { value: 'light', label: '浅色', icon: 'sun' },
@@ -203,8 +214,7 @@ export function GlobalSettingsPage() {
   }
 
   const quota = usage?.quota && usage.quota > 0 ? usage.quota : null
-  const percent =
-    usage && quota ? Math.min(100, Math.round((usage.bytes / quota) * 100)) : null
+  const percent = usage && quota ? Math.min(100, Math.round((usage.bytes / quota) * 100)) : null
 
   return (
     <div className="min-h-screen bg-bg text-ink">
@@ -263,11 +273,16 @@ export function GlobalSettingsPage() {
                   </Field>
                 </div>
                 <p className="text-xs leading-relaxed text-muted">
-                  Token 仅保存在本机浏览器 localStorage，不会上传到其他位置。切换数据源后，可能需要重新打开工程以载入对应数据。
+                  Token 仅保存在本机浏览器
+                  localStorage，不会上传到其他位置。切换数据源后，可能需要重新打开工程以载入对应数据。
                 </p>
 
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="primary" onClick={() => void handleConnect()} disabled={connecting}>
+                  <Button
+                    variant="primary"
+                    onClick={() => void handleConnect()}
+                    disabled={connecting}
+                  >
                     {connecting ? '连接中…' : '测试连接并切换'}
                   </Button>
                   <Button onClick={disconnect} disabled={connection.mode === 'local'}>
@@ -497,6 +512,8 @@ export function GlobalSettingsPage() {
               )}
             </section>
           ) : null}
+
+          <ModManager />
 
           <section className="card-pad space-y-3">
             <h2 className="section-title">外观</h2>
