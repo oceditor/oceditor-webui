@@ -1,9 +1,8 @@
 /**
- * 通道安全策略与访问口令派生。
+ * 通道安全策略与口令派生。
  *
- * 口令（token）永远不进入明文 WS：服务端在 HELLO_ACK 里下发每条连接独有的
- * salt 与 KDF 参数，客户端据此算出一段证明（PBKDF2-HMAC-SHA256），只发送证明。
- * 只有在 wss 通道上才允许退回到「直接发送 token」的旧路径（老服务端没有挑战能力）。
+ * 服务端在 HELLO_ACK 里下发每条连接独有的 salt 与 KDF 参数，客户端据此派生出登录证明；
+ * 密码、派生值与令牌都不进入明文 WS。只有 TLS 通道，或不出网卡的回环明文，才允许发送凭据。
  */
 import { RepositoryError } from './repository'
 import { parseEndpoint } from './endpoint'
@@ -118,28 +117,38 @@ export function parseAuthChallenge(value: unknown): AuthChallenge | null {
   }
 }
 
-/** PBKDF2 派生出 32 字节证明，返回小写十六进制串。 */
-export async function deriveAuthProof(token: string, challenge: AuthChallenge): Promise<string> {
+/** PBKDF2 派生出 32 字节结果，返回小写十六进制串。 */
+export async function derivePbkdf2Hex(
+  secret: string,
+  salt: Uint8Array,
+  iterations: number,
+  digest: 'SHA-256' = 'SHA-256'
+): Promise<string> {
   const subtle = globalThis.crypto?.subtle
   if (!subtle) {
     throw new RepositoryError(
-      '当前环境不支持 WebCrypto，无法派生访问口令证明；请通过 https 或 localhost 打开页面',
+      '当前环境不支持 WebCrypto，无法派生登录证明；请通过 https 或 localhost 打开页面',
       'auth_unsupported'
     )
   }
   const encoder = new TextEncoder()
-  const key = await subtle.importKey('raw', encoder.encode(token), 'PBKDF2', false, ['deriveBits'])
+  const key = await subtle.importKey('raw', encoder.encode(secret), 'PBKDF2', false, ['deriveBits'])
   const bits = await subtle.deriveBits(
     {
       name: 'PBKDF2',
-      salt: challenge.salt as unknown as BufferSource,
-      iterations: challenge.iterations,
-      hash: challenge.digest
+      salt: salt as unknown as BufferSource,
+      iterations,
+      hash: digest
     },
     key,
     256
   )
   return bytesToHex(new Uint8Array(bits))
+}
+
+/** 用服务端下发的连接盐派生登录证明。 */
+export async function deriveAuthProof(token: string, challenge: AuthChallenge): Promise<string> {
+  return derivePbkdf2Hex(token, challenge.salt, challenge.iterations, challenge.digest)
 }
 
 export { bytesToHex, base64ToBytes }

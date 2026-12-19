@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+﻿import { beforeEach, describe, expect, it } from 'vitest'
 import { protocolV2 } from '@oceditor/core'
 import { RepositoryError } from './repository'
 import { createRpcClient } from './wsClient'
@@ -188,10 +188,10 @@ class FakeV2Socket {
   }
 }
 
-function client(token?: string) {
+function client() {
   return createRpcClient({
     baseUrl: 'https://example.com:4318',
-    token,
+    auth: { method: 'password', username: '', secret: '' },
     protocol: 'v2',
     WebSocketImpl: FakeV2Socket as unknown as typeof WebSocket
   })
@@ -210,7 +210,7 @@ describe('toV2WsUrl', () => {
 
 describe('rpc v2 client', () => {
   it('握手使用 oceditor-v2 并回填协议信息', async () => {
-    const rpc = client('secret')
+    const rpc = client()
     const hello = await rpc.connect()
     expect(hello).toMatchObject({
       url: 'https://example.com:4318',

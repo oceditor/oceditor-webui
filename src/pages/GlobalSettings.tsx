@@ -5,6 +5,8 @@ import { getWorkspaceHost } from '../host'
 import { RepositoryError, errorMessage, type BackupList } from '../data/repository'
 import { formatConnectionIssue } from '../data/connectionIssue'
 import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
+import { LoginFields } from '../components/LoginFields'
+import { connectBlocker, type ConnectionAuth } from '../data/connectionAuth'
 import { formatBytes } from '../lib/format'
 import {
   Badge,
@@ -93,7 +95,7 @@ export function GlobalSettingsPage() {
   )
 
   const [url, setUrl] = useState(connection.url)
-  const [token, setToken] = useState(connection.token)
+  const [auth, setAuth] = useState<ConnectionAuth>(connection.auth)
   const [connecting, setConnecting] = useState(false)
 
   const [usage, setUsage] = useState<{ bytes: number; quota?: number } | null>(null)
@@ -107,8 +109,8 @@ export function GlobalSettingsPage() {
 
   useEffect(() => {
     setUrl(connection.url)
-    setToken(connection.token)
-  }, [connection.url, connection.token])
+    setAuth(connection.auth)
+  }, [connection.url, connection.auth.method, connection.auth.username, connection.auth.secret])
 
   useEffect(() => {
     setIntervalSeconds(String(Math.round(syncSettings.autoPushIntervalMs / 1000)))
@@ -209,9 +211,14 @@ export function GlobalSettingsPage() {
       toast('请填写服务器地址', 'error')
       return
     }
+    const blocker = connectBlocker(trimmed, auth)
+    if (blocker) {
+      toast(blocker, 'error')
+      return
+    }
     setConnecting(true)
     try {
-      await connect(trimmed, token.trim())
+      await connect(trimmed, auth)
     } catch (error) {
       const issue = useAppStore.getState().connectionIssue
       toast(issue ? formatConnectionIssue(issue) : `连接失败：${errorMessage(error)}`, 'error')
@@ -259,32 +266,23 @@ export function GlobalSettingsPage() {
 
             {host.allowManualConnection ? (
               <>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field
-                    label="服务器地址"
-                    hint="例如 1.2.3.4:4318；也接受主机、ws://、wss://，缺协议按 ws、缺端口按 4318 补全"
-                  >
-                    <Input
-                      value={url}
-                      onChange={(event) => setUrl(event.target.value)}
-                      placeholder="1.2.3.4:4318"
-                    />
-                  </Field>
-                  <Field label="Token（可选）">
-                    <Input
-                      type="password"
-                      value={token}
-                      onChange={(event) => setToken(event.target.value)}
-                      placeholder="访问令牌"
-                    />
-                  </Field>
-                </div>
+                <Field
+                  label="服务器地址"
+                  hint="例如 1.2.3.4:4318；也接受主机、ws://、wss://，缺协议按 ws、缺端口按 4318 补全"
+                >
+                  <Input
+                    value={url}
+                    onChange={(event) => setUrl(event.target.value)}
+                    placeholder="1.2.3.4:4318"
+                  />
+                </Field>
+                <LoginFields auth={auth} onChange={(patch) => setAuth((current) => ({ ...current, ...patch }))} disabled={connecting} />
                 <p className="text-xs leading-relaxed text-muted">
-                  Token 加密保存在本机（AES-GCM + 不可导出密钥）；
+                  密钥加密保存在本机（AES-GCM + 不可导出密钥）；
                   {tokenPersistence === 'memory'
-                    ? '当前环境无法加密落盘，口令只保留在本次会话内存中，刷新后需重新填写。'
-                    : '刷新页面后自动恢复。明文 ws:// 连接下不会发送口令，只有 wss 或本机回环才允许鉴权。'}
-                  切换数据源后，可能需要重新打开工程以载入对应数据。
+                    ? '当前环境无法加密落盘，密钥只保留在本次会话内存中，刷新后需重新填写。'
+                    : '刷新页面后自动恢复。明文 ws:// 只在回环地址上允许登录，远端必须用 wss:// 或服务端显式 --allow-insecure。'}
+                  本机回环连接免鉴权；切换数据源后，可能需要重新打开工程以载入对应数据。
                 </p>
 
                 <ConnectionIssuePanel

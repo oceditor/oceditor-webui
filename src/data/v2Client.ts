@@ -17,12 +17,14 @@ import {
 import { parseEndpoint, toSocketUrl } from './endpoint'
 import { backoffDelay, decideRetry, DEFAULT_BACKOFF } from './reconnect'
 import {
-  deriveAuthProof,
+  base64ToBytes,
+  derivePbkdf2Hex,
   inspectChannel,
   parseAuthChallenge,
   type AuthChallenge,
   type ChannelSecurity
 } from './transportSecurity'
+import { normalizeAuth } from './connectionAuth'
 import { probeServer, CLOSE_CODE_MESSAGES, codeFromCloseCode, type ServerProbe } from './connectionIssue'
 import type { DownloadedFile, RpcClient, RpcClientOptions } from './wsClient'
 
@@ -55,7 +57,8 @@ const BACKPRESSURE_BYTES = 4 * 1024 * 1024
 const MAX_RECONNECT_ATTEMPTS = DEFAULT_BACKOFF.maxAttempts
 const CLIENT_VERSION = '0.2.0'
 const SCHEMA_HASH = '3'
-const AUTH_PROOF_OP = OP_IDS['auth.proof']
+const AUTH_LOGIN_OP = OP_IDS['auth.login']
+const AUTH_BOOTSTRAP_OP = OP_IDS['auth.bootstrap']
 const AUTH_MODE = 'pbkdf2-sha256'
 
 /** 把裸主机、host:port、http(s)/ws(s) 地址规范化为 v2 WebSocket 入口。 */
@@ -97,7 +100,11 @@ function connectionError(
   return new RepositoryError(message, code, undefined, Object.keys(details).length ? details : undefined)
 }
 
-/** 合同关闭码 → 客户端错误码。 */
+/** BYE 携带的合同关闭码 → 客户端错误码；4401 也可能是「尝试过于频繁」，按服务端说明细分。 */
+function byeErrorCode(bye: ByeInfo | null): string {
+  if (bye?.code === 'rate_limited') return 'rate_limited'
+  return codeFromCloseCode(bye?.closeCode)
+}
 
 function decodePayload(frame: V2Frame): unknown {
   const bytes = frame.payload
@@ -141,16 +148,16 @@ function isStringKeyedObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * 读出业务 map。
- * 服务端（C#）目前用字符串键编码握手/关闭帧，解码器会把纯字符串键 map 归到
- * `x.legacy` 下（规范第 3 节的兼容规则），这里统一摊平，两种编码都能读。
+ * 解码器会把「字符串键」的字段归到 `x.legacy`（与整数 id 键并存），
+ * 这里把两者摊平成同一个对象：既能读 C# 服务端的纯字符串键编码，也能读 id 编码。
  */
 function readBusinessMap(value: unknown): Record<string, unknown> {
   if (!isStringKeyedObject(value)) return {}
   const extension = value.x
-  if (isStringKeyedObject(extension) && isStringKeyedObject(extension.legacy)) {
-    return extension.legacy
-  }
-  return value
+  if (!isStringKeyedObject(extension) || !isStringKeyedObject(extension.legacy)) return value
+  const merged: Record<string, unknown> = { ...value }
+  delete merged.x
+  return Object.assign(merged, extension.legacy)
 }
 
 function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
@@ -203,9 +210,10 @@ function readBye(frame: V2Frame): ByeInfo {
 
 export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   const wsUrl = toV2WsUrl(options.baseUrl)
-  const token = options.token?.trim() ?? ''
+  const auth = normalizeAuth(options.auth)
   const Impl = options.WebSocketImpl ?? WebSocket
   const channel: ChannelSecurity = inspectChannel(options.baseUrl)
+  const deviceId = `dev_${randomHex(8)}`
 
   let socket: WebSocket | null = null
   let info: ServerInfo | null = null
@@ -225,13 +233,24 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   let lastBye: ByeInfo | null = null
   let lastErrorCode: string | undefined
   let sawAuthChallenge = false
-  let usedLegacyToken = false
   let suppressReconnect = false
+  /** 服务端签发的短期会话令牌；只留在内存里，刷新页面后重新登录。 */
+  let sessionToken: string | null = null
+  let sessionExpiresAt: string | null = null
   const pending = new Map<number, PendingEntry>()
   const listeners = new Set<
     (state: ConnectionState, detail: ConnectionStatusDetail) => void
   >()
   let state: ConnectionState = 'disconnected'
+
+  function randomHex(bytes: number): string {
+    const buffer = new Uint8Array(bytes)
+    if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(buffer)
+    else for (let index = 0; index < bytes; index += 1) buffer[index] = Math.floor(Math.random() * 256)
+    return Array.from(buffer)
+      .map((value) => value.toString(16).padStart(2, '0'))
+      .join('')
+  }
 
   function detail(patch: Partial<ConnectionStatusDetail> = {}): ConnectionStatusDetail {
     return {
@@ -387,8 +406,8 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
 
     if (frame.type === FrameType.BYE) {
       lastBye = readBye(frame)
-      lastErrorCode = codeFromCloseCode(lastBye.closeCode)
-      const code = codeFromCloseCode(lastBye.closeCode)
+      lastErrorCode = byeErrorCode(lastBye)
+      const code = byeErrorCode(lastBye)
       rejectAll(
         connectionError(code, CLOSE_CODE_MESSAGES[lastBye.closeCode] ?? '服务器已关闭连接', {
           ...(lastBye.closeCode ? { closeCode: lastBye.closeCode } : {}),
@@ -510,34 +529,152 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
     pending.set(reqId, { phase, timer, resolve, reject })
   }
 
-  /** 用服务端下发的盐派生证明并完成鉴权。 */
-  async function authenticate(challenge: AuthChallenge): Promise<void> {
-    if (!token) throw connectionError('token_required', '服务端要求访问口令，但当前未填写 token')
-    if (!channel.allowProof) {
-      throw connectionError('auth_requires_tls', '明文连接不允许发送访问凭证', {
-        serverMessage: channel.plaintextRemote
-          ? '目标不是本机回环地址，请改用 wss:// 或把端口转发到 127.0.0.1'
-          : undefined
-      })
-    }
-    if (!globalThis.crypto?.subtle) {
-      throw connectionError('auth_unsupported', '当前环境缺少 WebCrypto，无法派生口令证明')
-    }
-    const proof = await deriveAuthProof(token, challenge)
+  /** 发一个鉴权请求并等待结果；服务端错误码原样抛出，供归因层区分。 */
+  async function loginRequest(
+    opId: number,
+    payload: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
     const reqId = ++counter
     const answer = new Promise<unknown>((resolve, reject) => {
       requestEntry(reqId, 'call', REQUEST_TIMEOUT, resolve, reject)
     })
-    sendFrame({
-      type: FrameType.REQ,
-      opId: AUTH_PROOF_OP,
-      reqId,
-      payload: encodeCbor({ authMode: challenge.mode, authProof: proof })
-    })
-    await answer
+    sendFrame({ type: FrameType.REQ, opId, reqId, payload: encodeCbor(payload) })
+    return readBusinessMap(await answer)
   }
 
-  function openSocket(useLegacyToken: boolean): Promise<ServerInfo> {
+  function captureSession(result: Record<string, unknown>): void {
+    if (typeof result.sessionToken === 'string' && result.sessionToken) {
+      sessionToken = result.sessionToken
+      sessionExpiresAt = typeof result.sessionExpiresAt === 'string' ? result.sessionExpiresAt : null
+    }
+  }
+
+  /** 会话/设备令牌续期：短期令牌还在有效期内就不必重新输入密码或邀请码。 */
+  async function tryResumeSession(): Promise<boolean> {
+    if (!sessionToken) return false
+    try {
+      captureSession(await loginRequest(AUTH_LOGIN_OP, { authMethod: 'session', sessionToken }))
+      return true
+    } catch (error) {
+      if (
+        error instanceof RepositoryError &&
+        (error.code === 'session_expired' || error.code === 'unauthorized')
+      ) {
+        sessionToken = null
+        sessionExpiresAt = null
+        return false
+      }
+      throw error
+    }
+  }
+
+  function assertChannelAllowsCredentials(): void {
+    if (channel.allowProof) return
+    throw connectionError('auth_requires_tls', '明文连接不允许发送登录凭据', {
+      serverMessage: channel.plaintextRemote
+        ? '目标不是本机回环地址，请改用 wss:// 或把端口转发到 127.0.0.1'
+        : undefined
+    })
+  }
+
+  /**
+   * 完成鉴权。
+   * - password：两段式，先取用户盐，再提交连接证明；密码与派生值都不直接上线路。
+   * - apikey / invite / bootstrap：凭据本身就是 bearer（或在服务端一次性校验），
+   *   因此只允许 TLS 或本机回环；bootstrap 仅回环可用。
+   */
+  async function authenticate(challenge: AuthChallenge, methods: string[]): Promise<void> {
+    // 回环连接免鉴权：服务端不再要求凭据
+    if (!challenge.required) return
+    assertChannelAllowsCredentials()
+    if (!globalThis.crypto?.subtle) {
+      throw connectionError('auth_unsupported', '当前环境缺少 WebCrypto，无法派生登录证明')
+    }
+    if (await tryResumeSession()) return
+
+    if (auth.method !== 'password' && methods.length > 0 && !methods.includes(auth.method)) {
+      throw connectionError(
+        'auth_unsupported',
+        auth.method === 'bootstrap'
+          ? '服务端只允许本机回环用引导码创建账号'
+          : `服务端未启用「${auth.method}」登录方式`
+      )
+    }
+    if (!auth.username) throw connectionError('credentials_required', '请填写用户名')
+    if (!auth.secret) {
+      throw connectionError(
+        'credentials_required',
+        auth.method === 'password' ? '请填写密码' : '请填写对应的密钥/邀请码'
+      )
+    }
+
+    if (auth.method === 'bootstrap') {
+      captureSession(
+        await loginRequest(AUTH_BOOTSTRAP_OP, {
+          authCode: auth.secret,
+          authUser: auth.username,
+          ...deviceInfo()
+        })
+      )
+      return
+    }
+
+    if (auth.method === 'invite') {
+      captureSession(
+        await loginRequest(AUTH_LOGIN_OP, {
+          authMethod: 'invite',
+          authCode: auth.secret,
+          authUser: auth.username,
+          ...deviceInfo()
+        })
+      )
+      return
+    }
+
+    if (auth.method === 'apikey') {
+      captureSession(
+        await loginRequest(AUTH_LOGIN_OP, {
+          authMethod: 'apikey',
+          authUser: auth.username,
+          authKey: auth.secret,
+          ...deviceInfo()
+        })
+      )
+      return
+    }
+
+    const step = await loginRequest(AUTH_LOGIN_OP, {
+      authMethod: 'password',
+      authUser: auth.username
+    })
+    const saltText = typeof step.userSalt === 'string' ? step.userSalt : ''
+    const iterations =
+      typeof step.passwordIterations === 'number' ? step.passwordIterations : 210000
+    if (!saltText) throw connectionError('unauthorized', '服务端没有返回用户盐，无法完成密码登录')
+    // 第一步：本地算出密码派生值（不上线路）；第二步：再用连接盐派生证明
+    const digest = await derivePbkdf2Hex(auth.secret, base64ToBytes(saltText), iterations)
+    const proof = await derivePbkdf2Hex(digest, challenge.salt, challenge.iterations)
+    captureSession(
+      await loginRequest(AUTH_LOGIN_OP, {
+        authMethod: 'password',
+        authUser: auth.username,
+        authProof: proof,
+        ...deviceInfo()
+      })
+    )
+  }
+
+  function deviceInfo(): Record<string, unknown> {
+    return {
+      deviceId,
+      deviceName: typeof navigator === 'undefined' ? 'web' : navigator.userAgent.slice(0, 80),
+      platform: 'web',
+      clientName: 'oceditor-webui',
+      clientVersion: CLIENT_VERSION
+    }
+  }
+
+  function openSocket(): Promise<ServerInfo> {
     return new Promise<ServerInfo>((resolve, reject) => {
       let settled = false
       let ws: WebSocket
@@ -630,7 +767,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
         if (frame.type === FrameType.BYE && !settled) {
           const bye = readBye(frame)
           lastBye = bye
-          const code = codeFromCloseCode(bye.closeCode)
+          const code = byeErrorCode(bye)
           lastErrorCode = code
           finish(() =>
             reject(
@@ -657,18 +794,22 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
           }
           connEpoch = frame.connEpoch
           expectedEpoch = frame.connEpoch
-          const challenge = parseAuthChallenge(readBusinessMap(ack.auth))
+          const authMap = readBusinessMap(ack.auth)
+          const challenge = parseAuthChallenge(authMap)
           if (challenge?.required && !settled) {
             sawAuthChallenge = true
+            const offered = Array.isArray(authMap.methods)
+              ? (authMap.methods as unknown[]).filter((item): item is string => typeof item === 'string')
+              : []
             void (async () => {
               try {
-                await authenticate(challenge)
+                await authenticate(challenge, offered)
                 completeHandshake(ack)
               } catch (error) {
                 failWith(
                   error instanceof RepositoryError
                     ? error
-                    : connectionError('unauthorized', '鉴权失败')
+                    : connectionError('unauthorized', '登录失败')
                 )
               }
             })()
@@ -732,8 +873,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
           heartbeatSec: 20,
           clientName: 'oceditor-webui',
           clientVersion: CLIENT_VERSION,
-          authModes: [AUTH_MODE],
-          ...(useLegacyToken && token ? { token } : {})
+          authModes: [AUTH_MODE]
         }
         try {
           sendFrame({ type: FrameType.HELLO, payload: encodeCbor(hello) })
@@ -755,33 +895,20 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
     if (socket && socket.readyState === 1 && info) return Promise.resolve(info)
     if (connectPromise) return connectPromise
     closedByUser = false
-    usedLegacyToken = false
     sawAuthChallenge = false
     if (channel.blocked === 'mixed_content') {
       return Promise.reject(connectionError('mixed_content', 'https 页面不能连接 ws:// 明文地址'))
     }
-    connectPromise = openSocket(false)
+    connectPromise = openSocket()
       .catch(async (error) => {
         if (!(error instanceof RepositoryError)) throw error
-        // 明文远端带了 token：服务端一定是因为没收到凭证而拒绝，直接给出 TLS 建议
-        if (error.code === 'unauthorized' && channel.plaintextRemote && token) {
-          throw connectionError('auth_requires_tls', '明文连接不允许发送访问凭证', {
+        // 明文远端带了凭证：服务端一定是因为没收到凭证而拒绝，直接给出 TLS 建议
+        if (error.code === 'unauthorized' && channel.plaintextRemote && auth.secret) {
+          throw connectionError('auth_requires_tls', '明文连接不允许发送登录凭据', {
             serverMessage: '目标是远端明文地址；请改用 wss://，或把端口转发到本机回环'
           })
         }
-        // 老服务端没有挑战能力：仅在 TLS 通道上退化回“HELLO 带 token”的旧路径。
-        const legacyRetry =
-          !sawAuthChallenge &&
-          !usedLegacyToken &&
-          Boolean(token) &&
-          channel.allowRawToken &&
-          (error.code === 'unauthorized' || error.code === 'token_required')
-        if (!legacyRetry) throw error
-        usedLegacyToken = true
-        if (typeof console !== 'undefined') {
-          console.warn('[oceditor] 服务端未提供鉴权挑战，退化到 TLS 上的旧认证路径')
-        }
-        return openSocket(true)
+        throw error
       })
       .finally(() => {
         connectPromise = null

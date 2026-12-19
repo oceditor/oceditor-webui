@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+﻿import { beforeEach, describe, expect, it } from 'vitest'
 import { decodeChunkFrame, encodeChunkFrame } from '@oceditor/core'
 import { RepositoryError } from './repository'
 import { createRpcClient, toWsUrl } from './wsClient'
@@ -167,10 +167,10 @@ class FakeWebSocket {
   }
 }
 
-function client(token?: string) {
+function client() {
   return createRpcClient({
     baseUrl: 'https://example.com:4318',
-    token,
+    auth: { method: 'password', username: '', secret: '' },
     protocol: 'v1',
     WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
   })
@@ -191,7 +191,7 @@ describe('toWsUrl', () => {
 
 describe('rpc client', () => {
   it('握手后返回服务器信息并按 id 并发配对', async () => {
-    const rpc = client('secret')
+    const rpc = client()
     const hello = await rpc.connect()
     expect(hello).toMatchObject({
       url: 'https://example.com:4318',

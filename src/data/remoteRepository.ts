@@ -29,10 +29,12 @@ import {
 } from './repository'
 import { createRpcClient, type WireProtocol } from './wsClient'
 import { formatEndpoint, parseEndpoint } from './endpoint'
+import type { ConnectionAuth } from './connectionAuth'
 
 export interface RemoteOptions {
   baseUrl: string
-  token?: string
+  /** 登录凭据：账号密码 / API 密钥 / 旧共享令牌。 */
+  auth: ConnectionAuth
   /** 默认 auto：v2 优先，失败回退 v1。 */
   protocol?: WireProtocol
 }
@@ -40,7 +42,7 @@ export interface RemoteOptions {
 export function createRemoteRepository(options: RemoteOptions): Repository {
   const target = parseEndpoint(options.baseUrl)
   const baseUrl = formatEndpoint(target)
-  const client = createRpcClient({ baseUrl, token: options.token, protocol: options.protocol })
+  const client = createRpcClient({ baseUrl, auth: options.auth, protocol: options.protocol })
   const objectUrls = new Map<string, string>()
 
   const repository: Repository = {

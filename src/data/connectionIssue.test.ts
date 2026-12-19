@@ -10,29 +10,61 @@ import { inspectChannel } from './transportSecurity'
 
 const base = {
   url: 'ws://192.168.1.5:4318',
-  tokenProvided: true
+  credentialsProvided: true
 }
 
 describe('classifyConnectionIssue', () => {
-  it('4401 映射为口令无效且不重试', () => {
+  it('4401 映射为凭据无效且不重试', () => {
     const issue = classifyConnectionIssue({
       ...base,
-      error: new RepositoryError('连接密钥无效或已过期', 'unauthorized', undefined, { closeCode: 4401 })
+      error: new RepositoryError('登录凭据无效或已过期', 'unauthorized', undefined, { closeCode: 4401 })
     })
-    expect(issue.kind).toBe('token_invalid')
+    expect(issue.kind).toBe('credentials_invalid')
     expect(issue.retryable).toBe(false)
     expect(issue.closeCode).toBe(4401)
-    expect(issue.title).toContain('口令无效')
+    expect(issue.title).toContain('用户名或密码')
     expect(issue.hint.length).toBeGreaterThan(0)
   })
 
-  it('未填口令时 4401 归因为“需要口令”', () => {
+  it('未填凭据时 4401 归因为“需要凭据”', () => {
     const issue = classifyConnectionIssue({
       ...base,
-      tokenProvided: false,
-      error: new RepositoryError('连接密钥无效或已过期', 'unauthorized', undefined, { closeCode: 4401 })
+      credentialsProvided: false,
+      error: new RepositoryError('登录凭据无效或已过期', 'unauthorized', undefined, { closeCode: 4401 })
     })
-    expect(issue.kind).toBe('token_required')
+    expect(issue.kind).toBe('credentials_required')
+  })
+
+  it('账号类错误码各自归因且都不重试', () => {
+    const cases: ReadonlyArray<[string, string, string]> = [
+      ['session_expired', 'session_expired', '会话'],
+      ['invite_invalid', 'invite_invalid', '邀请码'],
+      ['rate_limited', 'rate_limited', '频繁'],
+      ['forbidden', 'forbidden', '不被允许'],
+      ['role_invalid', 'forbidden', '不被允许'],
+      ['device_revoked', 'device_revoked', '吊销'],
+      ['invalid_request', 'request_invalid', '不合法']
+    ]
+    for (const [code, kind, keyword] of cases) {
+      const issue = classifyConnectionIssue({
+        ...base,
+        error: new RepositoryError('登录失败', code)
+      })
+      expect(issue.kind).toBe(kind)
+      expect(issue.retryable).toBe(false)
+      expect(`${issue.title}${issue.detail}`).toContain(keyword)
+      expect(issue.code).toBe(code)
+    }
+  })
+
+  it('客户端未填凭据时给出可操作提示', () => {
+    const issue = classifyConnectionIssue({
+      ...base,
+      credentialsProvided: false,
+      error: new RepositoryError('请填写密码', 'credentials_required')
+    })
+    expect(issue.kind).toBe('credentials_required')
+    expect(issue.hint).toContain('回环')
   })
 
   it('4400 映射为协议版本不兼容', () => {

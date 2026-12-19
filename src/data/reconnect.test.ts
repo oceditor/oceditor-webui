@@ -52,6 +52,12 @@ describe('isRetryableErrorCode', () => {
     for (const code of [
       'invalid_url',
       'unauthorized',
+      'credentials_required',
+      'session_expired',
+      'invite_invalid',
+      'rate_limited',
+      'forbidden',
+      'device_revoked',
       'auth_requires_tls',
       'protocol_version',
       'subprotocol_missing',

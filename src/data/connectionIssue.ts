@@ -9,8 +9,14 @@ import { RepositoryError } from './repository'
 import type { ChannelSecurity } from './transportSecurity'
 
 export type ConnectionIssueKind =
-  | 'token_invalid'
-  | 'token_required'
+  | 'credentials_invalid'
+  | 'credentials_required'
+  | 'session_expired'
+  | 'invite_invalid'
+  | 'rate_limited'
+  | 'forbidden'
+  | 'device_revoked'
+  | 'request_invalid'
   | 'auth_requires_tls'
   | 'auth_unsupported'
   | 'forbidden_origin'
@@ -49,23 +55,61 @@ interface IssueCopy {
 }
 
 const COPY: Record<ConnectionIssueKind, IssueCopy> = {
-  token_invalid: {
-    title: '登录失败：访问口令无效',
-    detail: '服务端拒绝了本次鉴权（closeCode 4401 / unauthorized）。口令错误、已更换，或不是当前服务实例在用。',
-    hint: '核对服务启动参数里的 --token（区分大小写、注意首尾空格）；服务端换过 token 后需要在客户端重新填写。',
+  credentials_invalid: {
+    title: '登录失败：用户名或密码不正确',
+    detail:
+      '服务端拒绝了本次登录（closeCode 4401 / error unauthorized）。用户名不存在、密码或密钥错误，或该凭据已被吊销。',
+    hint: '核对用户名与密码 / API 密钥（区分大小写、注意首尾空格）；忘记密码请让管理员重置。同一连接连续失败 5 次会被服务端断开。',
     retryable: false
   },
-  token_required: {
-    title: '登录失败：需要访问口令',
-    detail: '服务端已启用 token 校验，但客户端没有拿到口令。',
-    hint: '在地址下方填写 Token；自建服务的 token 见启动输出里的 OCEDITOR_READY 行（token 字段）。',
+  credentials_required: {
+    title: '登录失败：缺少登录凭据',
+    detail: '服务端要求登录，但客户端没有可用的用户名或密钥。',
+    hint: '在地址下方选择登录方式，填写用户名与对应的密码、API 密钥（ocp_…）或邀请码；本机回环地址（127.0.0.1）可免登录。',
+    retryable: false
+  },
+  session_expired: {
+    title: '登录失败：会话已过期',
+    detail: '短期会话令牌已过期或被吊销（error session_expired），需要重新登录。',
+    hint: '重新输入密码或邀请码即可换发新会话；无人值守的客户端建议改用 API 密钥，避免会话到期中断。',
+    retryable: false
+  },
+  invite_invalid: {
+    title: '登录失败：邀请码无效',
+    detail: '邀请码不存在、已过期或已经被使用——邀请码一次性有效，用过即失效（error invite_invalid）。',
+    hint: '向管理员索取新的邀请码（服务端可用 --new-invite 签发），或改用用户名 + API 密钥登录。',
+    retryable: false
+  },
+  rate_limited: {
+    title: '登录失败：尝试过于频繁',
+    detail: '同一连接连续 5 次登录失败，服务端主动关闭了连接（error rate_limited / closeCode 4401）。',
+    hint: '稍等片刻再试，并先核对凭据；若忘记密码，请让管理员重置后再登录。',
+    retryable: false
+  },
+  forbidden: {
+    title: '登录失败：当前操作不被允许',
+    detail:
+      '服务端拒绝了这次操作（error forbidden / role_invalid）：权限不足，或引导码被用在了非回环连接上。',
+    hint: '引导码只能在本机 127.0.0.1 连接上使用；远程入场请改用邀请码，或请管理员调整账号角色。',
+    retryable: false
+  },
+  device_revoked: {
+    title: '登录失败：设备已被吊销',
+    detail: '该设备令牌已被管理员吊销（error device_revoked），不能继续使用。',
+    hint: '重新用密码或新的邀请码登录，以签发新的设备令牌。',
+    retryable: false
+  },
+  request_invalid: {
+    title: '登录失败：登录参数不合法',
+    detail: '服务端认为登录表单内容不合法（error invalid_request），例如用户名过短。',
+    hint: '用户名至少 2 个字符；按提示修正表单后重试。',
     retryable: false
   },
   auth_requires_tls: {
-    title: '登录失败：明文连接不允许发送凭证',
+    title: '登录失败：明文连接不允许发送凭据',
     detail:
-      '当前是 ws:// 明文连接，目标又不是本机回环地址。为了避免口令在网络上被旁听，客户端不会在这种通道上鉴权。',
-    hint: '改用 wss://（服务端需配置 TLS）；或先用 SSH / VPN 把端口转发到本机，再连 127.0.0.1。',
+      '当前是 ws:// 明文连接，目标又不是本机回环地址。为了避免账号与密钥在网络上被旁听，客户端不会在这种通道上登录。',
+    hint: '改用 wss://（服务端配置 TLS 或放在 TLS 反代后）；或先用 SSH / VPN 把端口转发到本机，再连 127.0.0.1。',
     retryable: false
   },
   auth_unsupported: {
@@ -165,7 +209,7 @@ export function codeFromCloseCode(closeCode: number | undefined): string {
 
 /** 合同关闭码 → 中文短说明。 */
 export const CLOSE_CODE_MESSAGES: Record<number, string> = {
-  4401: '连接密钥无效或已过期',
+  4401: '登录凭据无效或已过期',
   4403: '服务器拒绝了当前页面来源',
   4400: '协议版本不兼容或帧格式非法',
   4408: '连接空闲超时，服务器已断开',
@@ -175,7 +219,8 @@ export const CLOSE_CODE_MESSAGES: Record<number, string> = {
 export interface ClassifyInput {
   error: unknown
   url: string
-  tokenProvided: boolean
+  /** 客户端是否已准备好可用的登录凭据（或走回环免鉴权）。 */
+  credentialsProvided: boolean
   channel?: ChannelSecurity
   /** 握手失败后的可达性探测结果；不传表示未探测。 */
   probe?: ServerProbe
@@ -217,7 +262,7 @@ function readRawFailure(error: unknown): RawFailure {
 function kindFromCloseCode(closeCode: number | undefined): ConnectionIssueKind | null {
   switch (closeCode) {
     case 4401:
-      return 'token_invalid'
+      return 'credentials_invalid'
     case 4403:
       return 'forbidden_origin'
     case 4400:
@@ -237,9 +282,22 @@ function kindFromCode(code: string): ConnectionIssueKind | null {
     case 'unsupported_transport':
       return 'invalid_endpoint'
     case 'unauthorized':
-      return 'token_invalid'
-    case 'token_required':
-      return 'token_required'
+      return 'credentials_invalid'
+    case 'credentials_required':
+      return 'credentials_required'
+    case 'session_expired':
+      return 'session_expired'
+    case 'invite_invalid':
+      return 'invite_invalid'
+    case 'rate_limited':
+      return 'rate_limited'
+    case 'forbidden':
+    case 'role_invalid':
+      return 'forbidden'
+    case 'device_revoked':
+      return 'device_revoked'
+    case 'invalid_request':
+      return 'request_invalid'
     case 'auth_requires_tls':
       return 'auth_requires_tls'
     case 'auth_unsupported':
@@ -279,11 +337,13 @@ export function classifyConnectionIssue(input: ClassifyInput): ConnectionIssue {
     else if (TLS_PATTERN.test(raw.message)) kind = 'tls_certificate'
     else if (input.probe === 'reachable') kind = 'subprotocol_missing'
     else if (input.probe === 'unreachable') kind = 'unreachable'
-    else if (input.tokenProvided === false && raw.code === 'unauthorized') kind = 'token_required'
+    else if (input.credentialsProvided === false && raw.code === 'unauthorized')
+      kind = 'credentials_required'
     else kind = 'unknown'
   }
 
-  if (kind === 'token_invalid' && input.tokenProvided === false) kind = 'token_required'
+  if (kind === 'credentials_invalid' && input.credentialsProvided === false)
+    kind = 'credentials_required'
 
   const copy = COPY[kind]
   const serverMessage = raw.serverMessage?.trim()

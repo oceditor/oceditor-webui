@@ -17,6 +17,7 @@ import { parseEndpoint, toSocketUrl } from './endpoint'
 import { createV2RpcClient } from './v2Client'
 import { CLOSE_CODE_MESSAGES, codeFromCloseCode } from './connectionIssue'
 import { inspectChannel } from './transportSecurity'
+import { normalizeAuth, isAuthReady, type ConnectionAuth } from './connectionAuth'
 import { backoffDelay, decideRetry, DEFAULT_BACKOFF } from './reconnect'
 
 const HANDSHAKE_TIMEOUT = 10_000
@@ -30,7 +31,8 @@ export type WireProtocol = 'auto' | 'v1' | 'v2'
 
 export interface RpcClientOptions {
   baseUrl: string
-  token?: string
+  /** 登录凭据：用户名+密码 / 用户名+API 密钥 / 旧共享令牌。 */
+  auth: ConnectionAuth
   /** 默认 auto：先尝试 v2，失败后回退 v1（v1 保留到 M6）。 */
   protocol?: WireProtocol
   /** 测试可注入替代实现。 */
@@ -110,7 +112,8 @@ function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
 
 export function createV1RpcClient(options: RpcClientOptions): RpcClient {
   const wsUrl = toWsUrl(options.baseUrl)
-  const token = options.token?.trim() ?? ''
+  // v1 是旧协议：没有账号体系，只能靠服务端回环豁免；其余情况提示升级
+  const auth = normalizeAuth(options.auth)
   const Impl = options.WebSocketImpl ?? WebSocket
   const channel = inspectChannel(options.baseUrl)
 
@@ -358,26 +361,29 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
       ws.onclose = (event) => {
         lastCloseCode = event.code === 1008 ? undefined : event.code
         lastErrorCode = codeFromCloseCode(lastCloseCode)
-        // 明文通道不允许发送 token：若服务端仍要求鉴权，直接给出 TLS 建议
-        const needsTls = lastCloseCode === 4401 && Boolean(token) && !channel.allowRawToken
-        finish(() =>
+        const needsAccountProtocol = lastCloseCode === 4401 && isAuthReady(auth)
+        finish(() => {
+          if (needsAccountProtocol) {
+            reject(
+              new RepositoryError(
+                '旧版 v1 协议不支持账号登录，请升级服务端或改用共享 Token',
+                'auth_unsupported',
+                undefined,
+                { closeCode: 4401 }
+              )
+            )
+            return
+          }
           reject(
-            needsTls
-              ? new RepositoryError(
-                  '明文连接不允许发送访问凭证，请改用 wss://',
-                  'auth_requires_tls',
-                  undefined,
-                  { closeCode: 4401 }
-                )
-              : new RepositoryError(
-                  CLOSE_CODE_MESSAGES[lastCloseCode ?? -1] ??
-                    `无法连接服务器 ${options.baseUrl}（请确认服务已启动、端口可访问、使用同一协议）`,
-                  lastErrorCode ?? 'network_error',
-                  undefined,
-                  lastCloseCode !== undefined ? { closeCode: lastCloseCode } : undefined
-                )
+            new RepositoryError(
+              CLOSE_CODE_MESSAGES[lastCloseCode ?? -1] ??
+                `无法连接服务器 ${options.baseUrl}（请确认服务已启动、端口可访问、使用同一协议）`,
+              lastErrorCode ?? 'network_error',
+              undefined,
+              lastCloseCode !== undefined ? { closeCode: lastCloseCode } : undefined
+            )
           )
-        )
+        })
         if (typeof console !== 'undefined' && !closedByUser) {
           console.warn('[oceditor] v1 连接关闭', {
             url: wsUrl,
@@ -398,8 +404,7 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
             JSON.stringify({
               v: 1,
               type: 'hello',
-              // v1 没有挑战机制：只有 TLS 通道才允许把 token 放上线路
-              ...(token && channel.allowRawToken ? { token } : {}),
+              // v1 没有账号体系与挑战应答，不带任何凭据：只有回环豁免的场景才连得上
               client: { name: 'oceditor-webui', version: '0.2.0' }
             })
           )

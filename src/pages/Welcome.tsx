@@ -5,6 +5,8 @@ import { getWorkspaceHost } from '../host'
 import { errorMessage } from '../data/repository'
 import { formatConnectionIssue } from '../data/connectionIssue'
 import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
+import { LoginFields } from '../components/LoginFields'
+import { connectBlocker, type ConnectionAuth } from '../data/connectionAuth'
 import { formatRelative } from '../lib/format'
 import {
   Badge,
@@ -46,17 +48,22 @@ export function WelcomePage() {
   const [creating, setCreating] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [url, setUrl] = useState(connection.url)
-  const [token, setToken] = useState(connection.token)
+  const [auth, setAuth] = useState<ConnectionAuth>(connection.auth)
+  const authNotice = useAppStore((state) => state.authNotice)
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (projectTab === 'trash') void refreshTrashedProjects()
   }, [projectTab, refreshTrashedProjects])
 
-  // 口令由加密保管库异步读回，连接信息变化时同步到表单
+  // 密钥由加密保管库异步读回，连接信息变化时同步到表单
   useEffect(() => {
-    setToken(connection.token)
-  }, [connection.token])
+    setAuth(connection.auth)
+  }, [connection.auth.method, connection.auth.username, connection.auth.secret])
+
+  const updateAuth = (patch: Partial<ConnectionAuth>) => {
+    setAuth((current) => ({ ...current, ...patch }))
+  }
 
   const open = (id: string) => navigate(`/p/${id}/overview`)
 
@@ -102,9 +109,14 @@ export function WelcomePage() {
 
   const submitConnect = async () => {
     if (!url.trim()) return
+    const blocker = connectBlocker(url, auth)
+    if (blocker) {
+      toast(blocker, 'error')
+      return
+    }
     setConnecting(true)
     try {
-      await connect(url.trim(), token.trim())
+      await connect(url.trim(), auth)
     } catch (error) {
       const issue = useAppStore.getState().connectionIssue
       toast(issue ? formatConnectionIssue(issue) : `连接失败：${errorMessage(error)}`, 'error')
@@ -287,14 +299,12 @@ export function WelcomePage() {
                   onChange={(event) => setUrl(event.target.value)}
                 />
               </Field>
-              <Field label="Token（可选）" hint="口令加密保存在本机；明文连接（ws://）下不会发送凭证。">
-                <Input
-                  type="password"
-                  value={token}
-                  placeholder="服务启动时通过 --token 指定"
-                  onChange={(event) => setToken(event.target.value)}
-                />
-              </Field>
+              <LoginFields auth={auth} onChange={updateAuth} disabled={connecting} />
+              {authNotice ? (
+                <p className="rounded-md bg-raised px-3 py-2 text-[11px] leading-relaxed text-muted">
+                  {authNotice}
+                </p>
+              ) : null}
               <ConnectionIssuePanel
                 issue={connectionIssue}
                 retrying={connecting}
@@ -302,7 +312,11 @@ export function WelcomePage() {
                   void reconnectNow().catch(() => undefined)
                 }}
               />
-              <Button variant="primary" disabled={connecting || !url.trim()} onClick={() => void submitConnect()}>
+              <Button
+                variant="primary"
+                disabled={connecting || !url.trim() || connectBlocker(url, auth) !== null}
+                onClick={() => void submitConnect()}
+              >
                 {connecting ? '连接中…' : '测试连接并切换'}
               </Button>
               {connection.mode === 'remote' ? (

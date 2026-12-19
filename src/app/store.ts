@@ -56,6 +56,16 @@ import {
   type ServerProbe
 } from '../data/connectionIssue'
 import { createTokenVault, type VaultPersistence } from '../data/tokenVault'
+import {
+  EMPTY_AUTH,
+  authSlot,
+  canConnect,
+  isAuthReady,
+  isLoopbackTarget,
+  migrateLegacyAuth,
+  normalizeAuth,
+  type ConnectionAuth
+} from '../data/connectionAuth'
 import { inspectChannel, type ChannelSecurity } from '../data/transportSecurity'
 import { getWorkspaceHost } from '../host'
 import { applyCommitHooks, configureModNotifier, initializeMods } from '../mod/runtime'
@@ -75,7 +85,8 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 export interface ConnectionState {
   mode: 'local' | 'remote'
   url: string
-  token: string
+  /** 登录凭据；local 模式下为空凭据。 */
+  auth: ConnectionAuth
 }
 
 export interface SyncSettings {
@@ -125,9 +136,11 @@ interface AppState {
   connectionStatus: ConnectionStatusDetail | null
   /** 口令落盘方式：加密落盘 / 仅内存。 */
   tokenPersistence: VaultPersistence | null
+  /** 旧配置迁移提示（共享 Token → 账号登录）。 */
+  authNotice: string | null
 
   bootstrap(): Promise<void>
-  connect(url: string, token: string): Promise<void>
+  connect(url: string, auth: ConnectionAuth): Promise<void>
   /** 立即重试连接（跳过退避等待）。 */
   reconnectNow(): Promise<void>
   disconnect(): void
@@ -252,49 +265,84 @@ function saveBranchId(projectId: string, branchId: string): void {
 
 const tokenVault = createTokenVault()
 
+/** 最近一次启动是否从旧版共享 Token 配置迁移而来，供 UI 提示。 */
+let migratedFromLegacyToken = false
+let legacyNotice: string | null = null
+
+interface StoredConnection {
+  mode: 'local' | 'remote'
+  url: string
+  method?: string
+  username?: string
+  /** 旧版字段，仅用于迁移。 */
+  token?: string
+}
+
 function loadConnection(): ConnectionState {
   try {
     const raw = localStorage.getItem(CONNECTION_KEY)
-    if (!raw) return { mode: 'local', url: '', token: '' }
-    const parsed = JSON.parse(raw) as Partial<ConnectionState>
+    if (!raw) return { mode: 'local', url: '', auth: EMPTY_AUTH }
+    const parsed = JSON.parse(raw) as Partial<StoredConnection>
     if (parsed.mode === 'remote' && typeof parsed.url === 'string' && parsed.url) {
-      return { mode: 'remote', url: parsed.url, token: typeof parsed.token === 'string' ? parsed.token : '' }
+      if (typeof parsed.token === 'string' && parsed.token) {
+        // 旧版共享 Token 配置：该方式已移除，丢弃令牌并提示迁移
+        const migrated = migrateLegacyAuth()
+        migratedFromLegacyToken = true
+        legacyNotice = migrated.notice
+        return { mode: 'remote', url: parsed.url, auth: migrated.auth }
+      }
+      const method =
+        parsed.method === 'apikey' ||
+        parsed.method === 'invite' ||
+        parsed.method === 'bootstrap' ||
+        parsed.method === 'password'
+          ? parsed.method
+          : 'password'
+      return {
+        mode: 'remote',
+        url: parsed.url,
+        auth: { method, username: parsed.username ?? '', secret: '' }
+      }
     }
   } catch {
     // 忽略损坏的本地配置
   }
-  return { mode: 'local', url: '', token: '' }
+  return { mode: 'local', url: '', auth: EMPTY_AUTH }
 }
 
 function saveConnection(connection: ConnectionState): void {
   try {
-    // 只落盘模式与地址；口令交给 tokenVault 加密保管，localStorage 里不留明文
+    // 只落盘模式、地址与用户名；密钥交给 tokenVault 加密保管
     localStorage.setItem(
       CONNECTION_KEY,
-      JSON.stringify({ mode: connection.mode, url: connection.url })
+      JSON.stringify({
+        mode: connection.mode,
+        url: connection.url,
+        method: connection.auth.method,
+        username: connection.auth.username
+      })
     )
   } catch {
     // localStorage 不可用时保持内存态
   }
   if (connection.mode === 'remote' && connection.url) {
-    if (connection.token) void tokenVault.save(connection.url, connection.token)
-    else void tokenVault.clear(connection.url)
+    const slot = authSlot(connection.url, connection.auth)
+    if (connection.auth.secret) void tokenVault.save(slot, connection.auth.secret)
+    else void tokenVault.clear(slot)
   }
 }
 
-/** 读取连接信息并补上口令：先把旧的明文 token 迁进加密保管，再从保管库取回。 */
+/** 读取连接信息并补上密钥：旧明文 token 立刻转成密文，再从保管库取回。 */
 async function hydrateConnection(): Promise<ConnectionState> {
   const stored = loadConnection()
   if (stored.mode !== 'remote' || !stored.url) return stored
-  let token = stored.token
-  if (token) {
-    // 旧版本把 token 明文写在 localStorage：立刻改成密文并重写配置
-    await tokenVault.save(stored.url, token)
-    saveConnection({ ...stored })
-  } else {
-    token = (await tokenVault.load(stored.url)) ?? ''
+  const slot = authSlot(stored.url, stored.auth)
+  if (stored.auth.secret) {
+    await tokenVault.save(slot, stored.auth.secret)
+    saveConnection(stored)
   }
-  return { ...stored, token }
+  const secret = stored.auth.secret || (await tokenVault.load(slot)) || ''
+  return { ...stored, auth: { ...stored.auth, secret } }
 }
 
 export function loadTheme(): ThemeMode {
@@ -362,7 +410,7 @@ export function applyTheme(theme: ThemeMode): void {
 
 function repoFor(connection: ConnectionState): Repository {
   return connection.mode === 'remote'
-    ? createRemoteRepository({ baseUrl: connection.url, token: connection.token })
+    ? createRemoteRepository({ baseUrl: connection.url, auth: connection.auth })
     : createLocalRepository()
 }
 
@@ -479,7 +527,7 @@ function hasPending(): boolean {
 }
 
 /** 把任意连接错误归因成可展示的结论（保留原始错误码）。 */
-function classifyFailure(error: unknown, url: string, token: string): ConnectionIssue {
+function classifyFailure(error: unknown, url: string, auth: ConnectionAuth): ConnectionIssue {
   let channel: ChannelSecurity | undefined
   try {
     channel = inspectChannel(url)
@@ -493,7 +541,7 @@ function classifyFailure(error: unknown, url: string, token: string): Connection
   return classifyConnectionIssue({
     error,
     url,
-    tokenProvided: Boolean(token.trim()),
+    credentialsProvided: isAuthReady(auth) || isLoopbackTarget(url),
     ...(channel ? { channel } : {}),
     ...(details?.probe ? { probe: details.probe } : {}),
     cspViolation: hasRecentCspViolation()
@@ -802,7 +850,7 @@ export const useAppStore = create<AppState>((set, get) => {
         ...(detail.closeCode !== undefined ? { closeCode: detail.closeCode } : {})
       }),
       current.connection.url,
-      current.connection.token
+      current.connection.auth
     )
     set({ connectionIssue: issue })
     get().toast(`重连已停止：${formatConnectionIssue(issue)}`, 'error')
@@ -820,15 +868,20 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ theme, syncSettings: loadSyncSettings(), syncState: 'offline', ready: true })
         return
       }
-      const connection: ConnectionState = { mode: 'remote', url: provided.url, token: provided.token }
-      const repo = createRemoteRepository({ baseUrl: connection.url, token: connection.token })
+      const connection: ConnectionState = {
+        mode: 'remote',
+        url: provided.url,
+        // 桌面宿主连的是本机回环服务：回环免鉴权，不需要任何凭据
+        auth: EMPTY_AUTH
+      }
+      const repo = createRemoteRepository({ baseUrl: connection.url, auth: connection.auth })
       let serverInfo: ServerInfo | null = null
       let issue: ConnectionIssue | null = null
       try {
         serverInfo = await repo.testConnection()
       } catch (error) {
         // 启动门已确认服务就绪；这里失败按离线处理，由连接状态订阅恢复。
-        issue = classifyFailure(error, connection.url, connection.token)
+        issue = classifyFailure(error, connection.url, connection.auth)
       }
       bindConnectionWatch(repo, handleConnectionStatus)
       set({
@@ -848,7 +901,8 @@ export const useAppStore = create<AppState>((set, get) => {
     const params = new URLSearchParams(location.search)
     const serverParam = params.get('server')
     if (serverParam) {
-      connection = { mode: 'remote', url: serverParam, token: params.get('token') ?? '' }
+      // 旧的 ?token= 入口已废弃：共享令牌不再可用
+      connection = { mode: 'remote', url: serverParam, auth: EMPTY_AUTH }
     }
     let parseError: RepositoryError | null = null
     if (connection.mode === 'remote') {
@@ -860,7 +914,7 @@ export const useAppStore = create<AppState>((set, get) => {
       } catch (error) {
         if (!(error instanceof RepositoryError)) throw error
         parseError = error
-        connection = { mode: 'local', url: rawUrl, token: connection.token }
+        connection = { mode: 'local', url: rawUrl, auth: connection.auth }
       }
     }
     let repo = parseError ? createLocalRepository() : repoFor(connection)
@@ -872,17 +926,17 @@ export const useAppStore = create<AppState>((set, get) => {
       } catch (error) {
         repo.dispose()
         const failedUrl = connection.url
-        connectionIssue = classifyFailure(error, failedUrl, connection.token)
+        connectionIssue = classifyFailure(error, failedUrl, connection.auth)
         connection = serverParam
-          ? { mode: 'local', url: '', token: '' }
-          : { mode: 'local', url: connection.url, token: connection.token }
+          ? { mode: 'local', url: '', auth: EMPTY_AUTH }
+          : { mode: 'local', url: connection.url, auth: connection.auth }
         saveConnection(connection)
         repo = createLocalRepository()
         get().toast(formatConnectionIssue(connectionIssue), 'error')
       }
     }
     if (parseError) {
-      connectionIssue = classifyFailure(parseError, connection.url, connection.token)
+      connectionIssue = classifyFailure(parseError, connection.url, connection.auth)
       get().toast(formatConnectionIssue(connectionIssue), 'error')
     }
     if (repo.mode === 'remote') {
@@ -926,30 +980,35 @@ export const useAppStore = create<AppState>((set, get) => {
     connectionIssue: null,
     connectionStatus: null,
     tokenPersistence: null,
+    authNotice: legacyNotice,
 
     bootstrap,
 
-    async connect(url: string, token: string) {
+    async connect(url: string, auth: ConnectionAuth) {
+      const normalized = normalizeAuth(auth)
       // 先解析：地址不合法时立刻失败，并把原始输入带进错误提示。
       let canonicalUrl: string
       try {
         canonicalUrl = formatEndpoint(parseEndpoint(url))
       } catch (error) {
-        set({ connectionIssue: classifyFailure(error, url, token) })
+        set({ connectionIssue: classifyFailure(error, url, normalized) })
         throw error
       }
       const previous = get().repo
-      const repo = createRemoteRepository({ baseUrl: canonicalUrl, token })
+      if (!canConnect(canonicalUrl, normalized)) {
+        throw new RepositoryError('请填写用户名与密钥（或使用邀请码/引导码）', 'credentials_required')
+      }
+      const repo = createRemoteRepository({ baseUrl: canonicalUrl, auth: normalized })
       let info: ServerInfo
       try {
         info = await repo.testConnection()
       } catch (error) {
         repo.dispose()
-        set({ connectionIssue: classifyFailure(error, canonicalUrl, token) })
+        set({ connectionIssue: classifyFailure(error, canonicalUrl, normalized) })
         throw error
       }
       if (previous.mode === 'local') previous.dispose()
-      const connection: ConnectionState = { mode: 'remote', url: canonicalUrl, token }
+      const connection: ConnectionState = { mode: 'remote', url: canonicalUrl, auth: normalized }
       saveConnection(connection)
       bindConnectionWatch(repo, handleConnectionStatus)
       resetPending()
@@ -967,7 +1026,8 @@ export const useAppStore = create<AppState>((set, get) => {
         lastPushedAt: null,
         searchIndex: null,
         connectionIssue: null,
-        tokenPersistence: tokenVault.persistence()
+        tokenPersistence: tokenVault.persistence(),
+        authNotice: null
       })
       await get().refreshProjects()
       get().toast(`已连接 ${info.url}（v${info.version}）`, 'success')
@@ -981,7 +1041,7 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ serverInfo: info, connectionIssue: null })
         get().toast(`已重新连接 ${info.url}`, 'success')
       } catch (error) {
-        set({ connectionIssue: classifyFailure(error, connection.url, connection.token) })
+        set({ connectionIssue: classifyFailure(error, connection.url, connection.auth) })
         throw error
       }
     },
@@ -999,7 +1059,7 @@ export const useAppStore = create<AppState>((set, get) => {
       disposeConnectionWatch = null
       const repo = get().repo
       if (repo.mode === 'remote') repo.dispose()
-      const nextConnection: ConnectionState = { mode: 'local', url: '', token: '' }
+      const nextConnection: ConnectionState = { mode: 'local', url: '', auth: EMPTY_AUTH }
       saveConnection(nextConnection)
       resetPending()
       set({
