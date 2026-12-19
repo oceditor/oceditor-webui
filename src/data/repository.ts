@@ -29,6 +29,11 @@ export interface ServerInfo {
   apiVersion?: number
   formats?: string[]
   maxAssetBytes?: number
+  /** 实际使用的线上协议；auto 协商后由客户端回填。 */
+  protocol?: 'v1' | 'v2'
+  wsPath?: string
+  /** schemaHash 不匹配时服务端返回 readonly；客户端据此提示只读。 */
+  degraded?: string
 }
 
 export type ConnectionState = 'connected' | 'disconnected' | 'reconnecting'
@@ -58,7 +63,7 @@ export interface BackupList {
   backups: BackupEntry[]
 }
 
-/** 数据源抽象：本地 IndexedDB 与远程 server 必须语义一致。 */export interface Repository {
+/** 数据源抽象：本地 IndexedDB 与远程 server 必须语义一致。 */ export interface Repository {
   readonly mode: DataSourceMode
   readonly label: string
   listProjects(): Promise<ProjectMeta[]>
@@ -70,7 +75,11 @@ export interface BackupList {
   purgeProject(id: string): Promise<void>
   loadProject(id: string): Promise<Project>
   commit(projectId: string, batch: CommitBatch): Promise<CommitResult>
-  updateSettings(projectId: string, settings: Partial<Settings>, baseRevision?: number): Promise<CommitResult>
+  updateSettings(
+    projectId: string,
+    settings: Partial<Settings>,
+    baseRevision?: number
+  ): Promise<CommitResult>
   listCommits(projectId: string, options?: CommitListOptions): Promise<CommitListItem[]>
   readCommit(projectId: string, commitId: string): Promise<CommitRecord>
   listBranches(projectId: string): Promise<HistoryBranch[]>
@@ -143,6 +152,11 @@ export function dataUrl(mime: string, bytes: Uint8Array): string {
 
 export async function blobBytes(url: string): Promise<Uint8Array> {
   const response = await fetch(url)
-  if (!response.ok) throw new RepositoryError(`读取资产失败（HTTP ${response.status}）`, 'asset_read_failed', response.status)
+  if (!response.ok)
+    throw new RepositoryError(
+      `读取资产失败（HTTP ${response.status}）`,
+      'asset_read_failed',
+      response.status
+    )
   return new Uint8Array(await response.arrayBuffer())
 }
