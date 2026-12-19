@@ -12,16 +12,19 @@ import {
   type StreamMeta,
   type UploadOpName
 } from '@oceditor/core'
-import { RepositoryError, type ConnectionState, type ServerInfo } from './repository'
+import { RepositoryError, type ConnectionState, type ConnectionStatusDetail, type ServerInfo } from './repository'
 import { parseEndpoint, toSocketUrl } from './endpoint'
 import { createV2RpcClient } from './v2Client'
+import { CLOSE_CODE_MESSAGES, codeFromCloseCode } from './connectionIssue'
+import { inspectChannel } from './transportSecurity'
+import { backoffDelay, decideRetry, DEFAULT_BACKOFF } from './reconnect'
 
 const HANDSHAKE_TIMEOUT = 10_000
 const REQUEST_TIMEOUT = 30_000
 const BINARY_TIMEOUT = 10 * 60_000
 const HEARTBEAT_INTERVAL = 20_000
 const BACKPRESSURE_BYTES = 4 * 1024 * 1024
-const MAX_RECONNECT_DELAY = 30_000
+const MAX_RECONNECT_ATTEMPTS = DEFAULT_BACKOFF.maxAttempts
 
 export type WireProtocol = 'auto' | 'v1' | 'v2'
 
@@ -50,7 +53,11 @@ export interface RpcClient {
     bytes: Uint8Array
   ): Promise<T>
   download(op: BinaryOpName, payload?: unknown): Promise<DownloadedFile>
-  onStateChange(listener: (state: ConnectionState) => void): () => void
+  onStateChange(
+    listener: (state: ConnectionState, detail: ConnectionStatusDetail) => void
+  ): () => void
+  /** 立即重连一次（跳过退避等待）。 */
+  reconnect?(): Promise<ServerInfo>
   close(): void
 }
 
@@ -105,6 +112,7 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
   const wsUrl = toWsUrl(options.baseUrl)
   const token = options.token?.trim() ?? ''
   const Impl = options.WebSocketImpl ?? WebSocket
+  const channel = inspectChannel(options.baseUrl)
 
   let socket: WebSocket | null = null
   let info: ServerInfo | null = null
@@ -115,16 +123,38 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
   let reconnectTimer: number | null = null
   let heartbeatTimer: number | null = null
   let counter = 0
+  let lastCloseCode: number | undefined
+  let lastErrorCode: string | undefined
+  let suppressReconnect = false
   const pending = new Map<string, PendingEntry>()
-  const listeners = new Set<(state: ConnectionState) => void>()
+  const listeners = new Set<
+    (state: ConnectionState, detail: ConnectionStatusDetail) => void
+  >()
   let state: ConnectionState = 'disconnected'
 
-  function setState(next: ConnectionState): void {
-    if (state === next) return
+  function detail(patch: Partial<ConnectionStatusDetail> = {}): ConnectionStatusDetail {
+    return {
+      state,
+      attempt: reconnectAttempts,
+      maxAttempts: MAX_RECONNECT_ATTEMPTS,
+      delayMs: 0,
+      nextRetryAt: null,
+      retrying: state === 'reconnecting',
+      gaveUp: false,
+      ...(lastCloseCode !== undefined ? { closeCode: lastCloseCode } : {}),
+      ...(lastErrorCode ? { errorCode: lastErrorCode } : {}),
+      ...patch
+    }
+  }
+
+  function setState(next: ConnectionState, patch: Partial<ConnectionStatusDetail> = {}): void {
+    const changed = state !== next
     state = next
+    if (!changed && Object.keys(patch).length === 0) return
+    const snapshot = detail(patch)
     for (const listener of listeners) {
       try {
-        listener(next)
+        listener(state, snapshot)
       } catch {
         // 忽略订阅者异常
       }
@@ -173,10 +203,25 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
   }
 
   function scheduleReconnect(): void {
-    if (closedByUser) return
-    setState('reconnecting')
-    const delay = Math.min(1000 * 2 ** reconnectAttempts, MAX_RECONNECT_DELAY)
-    reconnectAttempts += 1
+    if (closedByUser || suppressReconnect) return
+    const decision = decideRetry(lastCloseCode, lastErrorCode)
+    if (!decision.retry) {
+      setState('disconnected', { gaveUp: true, retrying: false, nextRetryAt: null })
+      return
+    }
+    const attempt = reconnectAttempts + 1
+    if (attempt > MAX_RECONNECT_ATTEMPTS) {
+      setState('disconnected', { gaveUp: true, retrying: false, nextRetryAt: null })
+      return
+    }
+    reconnectAttempts = attempt
+    const delay = backoffDelay(attempt)
+    setState('reconnecting', {
+      attempt,
+      delayMs: delay,
+      nextRetryAt: Date.now() + delay,
+      retrying: true
+    })
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null
       connect().catch(() => {
@@ -190,9 +235,17 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
     info = null
     if (heartbeatTimer !== null) clearInterval(heartbeatTimer)
     heartbeatTimer = null
-    rejectAll(new RepositoryError('连接已断开，请重试', 'network_error'))
-    setState('disconnected')
-    if (everConnected && !closedByUser) scheduleReconnect()
+    rejectAll(
+      new RepositoryError(
+        '连接已断开，请重试',
+        codeFromCloseCode(lastCloseCode),
+        undefined,
+        lastCloseCode !== undefined ? { closeCode: lastCloseCode } : undefined
+      )
+    )
+    const wasConnected = everConnected
+    setState('disconnected', { retrying: false, nextRetryAt: null })
+    if (wasConnected && !closedByUser) scheduleReconnect()
   }
 
   function handleFrame(frame: ServerFrame): void {
@@ -289,8 +342,10 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
             info = { url: options.baseUrl, protocol: 'v1', ...hello }
             everConnected = true
             reconnectAttempts = 0
+            lastCloseCode = undefined
+            lastErrorCode = undefined
             startHeartbeat()
-            setState('connected')
+            setState('connected', { retrying: false, nextRetryAt: null, gaveUp: false })
             finish(() => resolve(info as ServerInfo))
             return
           }
@@ -301,17 +356,35 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
       }
 
       ws.onclose = (event) => {
-        const unauthorized = event.code === 4401
+        lastCloseCode = event.code === 1008 ? undefined : event.code
+        lastErrorCode = codeFromCloseCode(lastCloseCode)
+        // 明文通道不允许发送 token：若服务端仍要求鉴权，直接给出 TLS 建议
+        const needsTls = lastCloseCode === 4401 && Boolean(token) && !channel.allowRawToken
         finish(() =>
           reject(
-            unauthorized
-              ? new RepositoryError('连接密钥无效或已过期', 'unauthorized')
+            needsTls
+              ? new RepositoryError(
+                  '明文连接不允许发送访问凭证，请改用 wss://',
+                  'auth_requires_tls',
+                  undefined,
+                  { closeCode: 4401 }
+                )
               : new RepositoryError(
-                  `无法连接服务器 ${options.baseUrl}（请确认服务已启动、端口可访问、使用同一协议）`,
-                  'network_error'
+                  CLOSE_CODE_MESSAGES[lastCloseCode ?? -1] ??
+                    `无法连接服务器 ${options.baseUrl}（请确认服务已启动、端口可访问、使用同一协议）`,
+                  lastErrorCode ?? 'network_error',
+                  undefined,
+                  lastCloseCode !== undefined ? { closeCode: lastCloseCode } : undefined
                 )
           )
         )
+        if (typeof console !== 'undefined' && !closedByUser) {
+          console.warn('[oceditor] v1 连接关闭', {
+            url: wsUrl,
+            closeCode: lastCloseCode,
+            code: lastErrorCode
+          })
+        }
         handleClose()
       }
 
@@ -325,7 +398,8 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
             JSON.stringify({
               v: 1,
               type: 'hello',
-              ...(token ? { token } : {}),
+              // v1 没有挑战机制：只有 TLS 通道才允许把 token 放上线路
+              ...(token && channel.allowRawToken ? { token } : {}),
               client: { name: 'oceditor-webui', version: '0.2.0' }
             })
           )
@@ -351,6 +425,32 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
       connectPromise = null
     })
     return connectPromise
+  }
+
+  /** 立即重连一次（跳过退避等待）。 */
+  function reconnectNow(): Promise<ServerInfo> {
+    closedByUser = false
+    reconnectAttempts = 0
+    stopTimers()
+    suppressReconnect = true
+    const current = socket
+    socket = null
+    info = null
+    if (current) {
+      try {
+        current.close()
+      } catch {
+        // 忽略
+      }
+    }
+    connectPromise = null
+    const promise = connect()
+    promise
+      .catch(() => undefined)
+      .finally(() => {
+        suppressReconnect = false
+      })
+    return promise
   }
 
   async function ensureConnected(): Promise<void> {
@@ -460,6 +560,7 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
       return info
     },
     connect,
+    reconnect: reconnectNow,
     call,
     upload,
     download,
@@ -469,12 +570,13 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
     },
     close() {
       closedByUser = true
+      suppressReconnect = true
       stopTimers()
       rejectAll(new RepositoryError('连接已关闭', 'network_error'))
       const current = socket
       socket = null
       info = null
-      setState('disconnected')
+      setState('disconnected', { retrying: false, nextRetryAt: null })
       if (current) {
         try {
           current.close()
@@ -507,19 +609,33 @@ function createNegotiatingClient(options: RpcClientOptions): RpcClient {
   let connectPromise: Promise<ServerInfo> | null = null
   let closing = false
   let unsubscribe: (() => void) | null = null
-  const listeners = new Set<(state: ConnectionState) => void>()
+  const listeners = new Set<
+    (state: ConnectionState, detail: ConnectionStatusDetail) => void
+  >()
 
   function bind(client: RpcClient): void {
     unsubscribe?.()
-    unsubscribe = client.onStateChange((state) => {
+    unsubscribe = client.onStateChange((state, detail) => {
       for (const listener of listeners) {
         try {
-          listener(state)
+          listener(state, detail)
         } catch {
           // 忽略订阅者异常
         }
       }
     })
+  }
+
+  /**
+   * 只有「服务端可能只提供另一种协议」时才回退 v1：
+   * 端口通但 v2 握手被拒、或协议版本不交。未授权、TLS、CSP 等换协议也没用，直接上报。
+   */
+  function shouldFallbackToV1(error: unknown): boolean {
+    if (!(error instanceof RepositoryError)) return false
+    if (error.code === 'protocol_version' || error.code === 'subprotocol_missing') return true
+    if (error.code !== 'network_error') return false
+    const details = error.details as { probe?: string } | undefined
+    return details?.probe === 'reachable'
   }
 
   async function connect(): Promise<ServerInfo> {
@@ -549,7 +665,7 @@ function createNegotiatingClient(options: RpcClientOptions): RpcClient {
     } catch (error) {
       v2.close()
       if (closing) throw error
-      if (error instanceof RepositoryError && error.code === 'unauthorized') throw error
+      if (!shouldFallbackToV1(error)) throw error
     }
 
     const v1 = createV1RpcClient(options)
@@ -577,6 +693,11 @@ function createNegotiatingClient(options: RpcClientOptions): RpcClient {
       return active?.info ?? null
     },
     connect,
+    async reconnect() {
+      const target = active ?? attempting
+      if (target?.reconnect) return target.reconnect()
+      return connect()
+    },
     async call(op, payload) {
       const client = await ensure()
       return client.call(op, payload)

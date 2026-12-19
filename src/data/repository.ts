@@ -38,6 +38,25 @@ export interface ServerInfo {
 
 export type ConnectionState = 'connected' | 'disconnected' | 'reconnecting'
 
+/** 一次连接状态变化的明细：让 UI 能显示“第几次、几秒后、为什么”。 */
+export interface ConnectionStatusDetail {
+  state: ConnectionState
+  /** 已进行的重连次数（首次连接为 0）。 */
+  attempt: number
+  maxAttempts: number
+  /** 下一次重试的等待毫秒数。 */
+  delayMs: number
+  /** 下一次重试的时间戳（毫秒），无重试时为 null。 */
+  nextRetryAt: number | null
+  /** 本次变化是否由重连引起。 */
+  retrying: boolean
+  /** 是否已放弃重连（需要人工处理）。 */
+  gaveUp: boolean
+  /** 最近一次失败的原始描述，成功连接后清空。 */
+  closeCode?: number
+  errorCode?: string
+}
+
 export interface ExportResult {
   blob: Blob
   filename: string
@@ -105,7 +124,11 @@ export interface BackupList {
   importProject(file: File, overwrite: boolean): Promise<ImportResult>
   testConnection(): Promise<ServerInfo>
   /** 远程数据源可订阅连接状态；本地模式不实现。 */
-  onConnectionStateChange?(listener: (state: ConnectionState) => void): () => void
+  onConnectionStateChange?(
+    listener: (state: ConnectionState, detail: ConnectionStatusDetail) => void
+  ): () => void
+  /** 远程数据源可立即重试连接（用于“重连”按钮）。 */
+  reconnect?(): Promise<ServerInfo>
   dispose(): void
 }
 

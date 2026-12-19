@@ -268,6 +268,10 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
       return client.connect()
     },
 
+    async reconnect(): Promise<ServerInfo> {
+      return client.reconnect ? client.reconnect() : client.connect()
+    },
+
     onConnectionStateChange(listener) {
       return client.onStateChange(listener)
     },
