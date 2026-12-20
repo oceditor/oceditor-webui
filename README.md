@@ -13,7 +13,7 @@ WebUI 是一个纯静态 SPA，支持两种使用方式：
 
 ## 外部访问
 
-> 提示：本部署版本为OCEditor WebUI 0.3.0。由于[毁灭性更新](https://github.com/oceditor/oceditor-webui/actions/runs/50594049352)的因素，已不再支持0.2.0及以下的OCEditor Server
+> 提示：本部署版本为OCEditor WebUI 0.3.0。由于[毁灭性更新](https://github.com/oceditor/oceditor-server/commit/f6a4fe53fb12924288dc27de3872c15a3a8012d5)的因素，已不再支持0.2.0及以下的OCEditor Server
 
 [https://oceditor.github.io/oceditor-webui](https://oceditor.github.io/oceditor-webui)
 
