@@ -368,7 +368,7 @@ export function WelcomePage() {
           <div className="card card-pad space-y-2">
             <h2 className="section-title">排障提示</h2>
             <ul className="space-y-1 text-[11px] leading-relaxed text-muted">
-              <li>· 确认服务已启动，终端出现 OCEDITOR_READY 行。</li>
+              <li>· 确认服务已启动，终端会打印监听地址、WebSocket 路径与鉴权模式。</li>
               <li>· 远程访问需要在服务端加 --token 并允许来源。</li>
               <li>· GitHub Pages 版本只能连接允许跨域的 server。</li>
               <li>· 仍失败时查看服务端日志中的 CORS 与 401 记录。</li>

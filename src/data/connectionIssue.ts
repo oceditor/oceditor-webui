@@ -146,7 +146,7 @@ const COPY: Record<ConnectionIssueKind, IssueCopy> = {
   unreachable: {
     title: '无法连接服务器',
     detail: '连接没有到达服务端：服务未启动、端口不可达，或被防火墙 / 代理拦截。',
-    hint: '确认服务已启动（终端出现 OCEDITOR_READY），端口未被占用或拦截，设备处于同一网段。',
+    hint: '确认服务已启动（终端会打印监听地址等启动信息），端口未被占用或拦截，设备处于同一网段。',
     retryable: true
   },
   tls_certificate: {
