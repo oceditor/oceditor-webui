@@ -1,6 +1,6 @@
 {
   "name": "@oceditor/webui",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "OCEditor 工作台前端（静态 SPA，可部署到 GitHub Pages 或由本地服务托管）",
