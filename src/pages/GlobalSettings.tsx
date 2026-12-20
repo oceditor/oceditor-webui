@@ -7,6 +7,7 @@ import { formatConnectionIssue } from '../data/connectionIssue'
 import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
 import { LoginFields } from '../components/LoginFields'
 import { connectBlocker, type ConnectionAuth } from '../data/connectionAuth'
+import { hasAnyAdminPermission, hasPermission } from '../data/admin'
 import { formatBytes } from '../lib/format'
 import {
   Badge,
@@ -227,6 +228,7 @@ export function GlobalSettingsPage() {
     }
   }
 
+  const identity = serverInfo?.identity ?? null
   const quota = usage?.quota && usage.quota > 0 ? usage.quota : null
   const percent = usage && quota ? Math.min(100, Math.round((usage.bytes / quota) * 100)) : null
 
@@ -282,7 +284,7 @@ export function GlobalSettingsPage() {
                   {tokenPersistence === 'memory'
                     ? '当前环境无法加密落盘，密钥只保留在本次会话内存中，刷新后需重新填写。'
                     : '刷新页面后自动恢复。明文 ws:// 只在回环地址上允许登录，远端必须用 wss:// 或服务端显式 --allow-insecure。'}
-                  本机回环连接免鉴权；切换数据源后，可能需要重新打开工程以载入对应数据。
+                  所有连接（包含本机回环）都需要通过真实账号登录；切换数据源后，可能需要重新打开工程以载入对应数据。
                 </p>
 
                 <ConnectionIssuePanel
@@ -357,9 +359,41 @@ export function GlobalSettingsPage() {
                   <dt className="text-muted">运行时长</dt>
                   <dd className="text-ink">{formatUptime(serverInfo.uptime)}</dd>
                 </div>
+                {identity ? (
+                  <>
+                    <div className="col-span-2 flex justify-between gap-2">
+                      <dt className="text-muted">当前身份</dt>
+                      <dd className="min-w-0 truncate text-ink" title={identity.username}>
+                        {identity.username}（{identity.displayName}）
+                      </dd>
+                    </div>
+                    <div className="col-span-2 flex justify-between gap-2">
+                      <dt className="text-muted">角色 / 权限</dt>
+                      <dd className="text-ink">
+                        <span className="font-mono">{identity.role}</span> · {identity.permissions.length} 项权限
+                      </dd>
+                    </div>
+                  </>
+                ) : null}
               </dl>
             ) : null}
           </section>
+
+          {connection.mode === 'remote' && hasAnyAdminPermission(identity) ? (
+            <section className="card-pad space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="section-title">服务器管理</h2>
+                  <p className="mt-1 text-xs text-muted">
+                    管理用户、角色（权限字符）、权限标识、会话与设备、邀请码，以及备份与维护等运维操作。
+                  </p>
+                </div>
+                <Link to="/admin">
+                  <Button variant="primary">进入服务器管理</Button>
+                </Link>
+              </div>
+            </section>
+          ) : null}
 
           <section className="card-pad space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -457,7 +491,7 @@ export function GlobalSettingsPage() {
             </div>
           </section>
 
-          {connection.mode === 'remote' ? (
+          {connection.mode === 'remote' && hasPermission(identity, 'server.backups.read') ? (
             <section className="card-pad space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -471,14 +505,16 @@ export function GlobalSettingsPage() {
                   <Button size="sm" onClick={() => void refreshBackups()} disabled={backupsLoading}>
                     刷新
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => void handleCreateBackup()}
-                    disabled={backupBusy === 'create'}
-                  >
-                    {backupBusy === 'create' ? '备份中…' : '立即备份'}
-                  </Button>
+                  {hasPermission(identity, 'server.backups.write') ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => void handleCreateBackup()}
+                      disabled={backupBusy === 'create'}
+                    >
+                      {backupBusy === 'create' ? '备份中…' : '立即备份'}
+                    </Button>
+                  ) : null}
                 </div>
               </div>
 
@@ -524,21 +560,25 @@ export function GlobalSettingsPage() {
                             </p>
                           </div>
                           <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              onClick={() => void handleRestoreBackup(entry.id)}
-                              disabled={backupBusy !== null}
-                            >
-                              {backupBusy === entry.id ? '处理中…' : '还原'}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onClick={() => void handleDeleteBackup(entry.id)}
-                              disabled={backupBusy !== null}
-                            >
-                              删除
-                            </Button>
+                            {hasPermission(identity, 'server.backups.restore') ? (
+                              <Button
+                                size="sm"
+                                onClick={() => void handleRestoreBackup(entry.id)}
+                                disabled={backupBusy !== null}
+                              >
+                                {backupBusy === entry.id ? '处理中…' : '还原'}
+                              </Button>
+                            ) : null}
+                            {hasPermission(identity, 'server.backups.write') ? (
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                onClick={() => void handleDeleteBackup(entry.id)}
+                                disabled={backupBusy !== null}
+                              >
+                                删除
+                              </Button>
+                            ) : null}
                           </div>
                         </li>
                       ))}

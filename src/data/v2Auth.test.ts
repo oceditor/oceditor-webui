@@ -159,6 +159,22 @@ class AuthSocket {
     const body = decodeCbor(frame.payload ?? new Uint8Array()) as Record<string, unknown>
     this.currentReqId = frame.reqId ?? 0
 
+    if (frame.opId === 35) {
+      // auth.whoami：返回身份与权限
+      this.reply({
+        type: FrameType.RES,
+        reqId: this.currentReqId,
+        payload: encodeCbor({
+          userId: 'usr_1',
+          username: USER,
+          displayName: 'Alice',
+          role: 'server_admin',
+          permissions: ['server.users.read'],
+          expiresAt: '2099-01-01T00:00:00.000Z'
+        })
+      })
+      return
+    }
     if (frame.opId === 36) {
       // auth.bootstrap：引导码
       AuthSocket.calls.push({ method: 'bootstrap' })
@@ -233,6 +249,7 @@ const PASSWORD_AUTH: ConnectionAuth = { method: 'password', username: USER, secr
 
 beforeEach(() => {
   AuthSocket.instances = []
+  AuthSocket.instances.length = 0
   AuthSocket.calls = []
   AuthSocket.mode = 'challenge'
   vi.stubGlobal('fetch', () => Promise.reject(new TypeError('network down')))
@@ -273,11 +290,25 @@ describe('v2 账号登录', () => {
     rpc.close()
   })
 
-  it('回环连接免鉴权，不发任何登录请求', async () => {
+  it('登录后取回身份与权限', async () => {
+    const rpc = client(SECURE, PASSWORD_AUTH)
+    const info = await rpc.connect()
+    expect(info.identity).toEqual({
+      userId: 'usr_1',
+      username: USER,
+      displayName: 'Alice',
+      role: 'server_admin',
+      permissions: ['server.users.read']
+    })
+    rpc.close()
+  })
+
+  it('旧服务端返回 required=false 时只完成握手，不发登录请求', async () => {
     AuthSocket.mode = 'loopback'
     const rpc = client(LOOPBACK, { method: 'password', username: '', secret: '' })
-    await rpc.connect()
+    const info = await rpc.connect()
     expect(AuthSocket.calls).toHaveLength(0)
+    expect(info.identity).toBeUndefined()
     rpc.close()
   })
 
@@ -319,8 +350,7 @@ describe('v2 重连策略', () => {
 
   it('网络断开走指数退避重连，并给出次数与等待时间', async () => {
     vi.useFakeTimers()
-    AuthSocket.mode = 'loopback'
-    const rpc = client(LOOPBACK, { method: 'password', username: '', secret: '' })
+    const rpc = client(SECURE, PASSWORD_AUTH)
     watch(rpc)
     await rpc.connect()
     AuthSocket.instances[0]!.drop(1006)
@@ -339,8 +369,7 @@ describe('v2 重连策略', () => {
 
   it('4401 不重连，直接给出终止状态', async () => {
     vi.useFakeTimers()
-    AuthSocket.mode = 'loopback'
-    const rpc = client(LOOPBACK, { method: 'password', username: '', secret: '' })
+    const rpc = client(SECURE, PASSWORD_AUTH)
     watch(rpc)
     await rpc.connect()
     AuthSocket.instances[0]!.bye(4401, '会话被吊销')
@@ -356,8 +385,7 @@ describe('v2 重连策略', () => {
 
   it('服务端重启（4409）可重连', async () => {
     vi.useFakeTimers()
-    AuthSocket.mode = 'loopback'
-    const rpc = client(LOOPBACK, { method: 'password', username: '', secret: '' })
+    const rpc = client(SECURE, PASSWORD_AUTH)
     watch(rpc)
     await rpc.connect()
     AuthSocket.instances[0]!.bye(4409, 'bye')

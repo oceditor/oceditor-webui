@@ -61,7 +61,6 @@ import {
   authSlot,
   canConnect,
   isAuthReady,
-  isLoopbackTarget,
   migrateLegacyAuth,
   normalizeAuth,
   type ConnectionAuth
@@ -541,7 +540,7 @@ function classifyFailure(error: unknown, url: string, auth: ConnectionAuth): Con
   return classifyConnectionIssue({
     error,
     url,
-    credentialsProvided: isAuthReady(auth) || isLoopbackTarget(url),
+    credentialsProvided: isAuthReady(auth),
     ...(channel ? { channel } : {}),
     ...(details?.probe ? { probe: details.probe } : {}),
     cspViolation: hasRecentCspViolation()
@@ -871,7 +870,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const connection: ConnectionState = {
         mode: 'remote',
         url: provided.url,
-        // 桌面宿主连的是本机回环服务：回环免鉴权，不需要任何凭据
+        // 桌面宿主连接内置服务同样需要账号登录：首次连接前没有凭据，由用户在欢迎页/设置页填写
         auth: EMPTY_AUTH
       }
       const repo = createRemoteRepository({ baseUrl: connection.url, auth: connection.auth })

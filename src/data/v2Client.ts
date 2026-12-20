@@ -10,6 +10,7 @@
 import { protocolV2 } from '@oceditor/core'
 import {
   RepositoryError,
+  type AuthIdentity,
   type ConnectionState,
   type ConnectionStatusDetail,
   type ServerInfo
@@ -59,6 +60,7 @@ const CLIENT_VERSION = '0.2.0'
 const SCHEMA_HASH = '3'
 const AUTH_LOGIN_OP = OP_IDS['auth.login']
 const AUTH_BOOTSTRAP_OP = OP_IDS['auth.bootstrap']
+const AUTH_WHOAMI_OP = OP_IDS['auth.whoami']
 const AUTH_MODE = 'pbkdf2-sha256'
 
 /** 把裸主机、host:port、http(s)/ws(s) 地址规范化为 v2 WebSocket 入口。 */
@@ -538,7 +540,14 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
     const answer = new Promise<unknown>((resolve, reject) => {
       requestEntry(reqId, 'call', REQUEST_TIMEOUT, resolve, reject)
     })
-    sendFrame({ type: FrameType.REQ, opId, reqId, payload: encodeCbor(payload) })
+    try {
+      sendFrame({ type: FrameType.REQ, opId, reqId, payload: encodeCbor(payload) })
+    } catch (error) {
+      const entry = pending.get(reqId)
+      if (entry) clearTimeout(entry.timer)
+      pending.delete(reqId)
+      throw error
+    }
     return readBusinessMap(await answer)
   }
 
@@ -577,91 +586,103 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
     })
   }
 
+  /** 登录成功后取身份与权限；旧服务端不支持 auth.whoami 时返回 null，不阻塞连接。 */
+  async function fetchIdentity(): Promise<AuthIdentity | null> {
+    try {
+      const who = await loginRequest(AUTH_WHOAMI_OP, {})
+      const username = typeof who.username === 'string' ? who.username : ''
+      if (!username) return null
+      return {
+        userId: typeof who.userId === 'string' ? who.userId : '',
+        username,
+        displayName: typeof who.displayName === 'string' ? who.displayName : username,
+        role: typeof who.role === 'string' ? who.role : '',
+        permissions: Array.isArray(who.permissions)
+          ? who.permissions.filter((item): item is string => typeof item === 'string')
+          : []
+      }
+    } catch {
+      return null
+    }
+  }
+
   /**
-   * 完成鉴权。
+   * 完成鉴权（所有连接都必须登录；不存在回环免鉴权）。
    * - password：两段式，先取用户盐，再提交连接证明；密码与派生值都不直接上线路。
    * - apikey / invite / bootstrap：凭据本身就是 bearer（或在服务端一次性校验），
    *   因此只允许 TLS 或本机回环；bootstrap 仅回环可用。
    */
-  async function authenticate(challenge: AuthChallenge, methods: string[]): Promise<void> {
-    // 回环连接免鉴权：服务端不再要求凭据
-    if (!challenge.required) return
+  async function authenticate(challenge: AuthChallenge, methods: string[]): Promise<AuthIdentity | null> {
     assertChannelAllowsCredentials()
     if (!globalThis.crypto?.subtle) {
       throw connectionError('auth_unsupported', '当前环境缺少 WebCrypto，无法派生登录证明')
     }
-    if (await tryResumeSession()) return
+    if (!(await tryResumeSession())) {
+      if (auth.method !== 'password' && methods.length > 0 && !methods.includes(auth.method)) {
+        throw connectionError(
+          'auth_unsupported',
+          auth.method === 'bootstrap'
+            ? '服务端只允许本机回环用引导码创建账号'
+            : `服务端未启用「${auth.method}」登录方式`
+        )
+      }
+      if (!auth.username) throw connectionError('credentials_required', '请填写用户名')
+      if (!auth.secret) {
+        throw connectionError(
+          'credentials_required',
+          auth.method === 'password' ? '请填写密码' : '请填写对应的密钥/邀请码'
+        )
+      }
 
-    if (auth.method !== 'password' && methods.length > 0 && !methods.includes(auth.method)) {
-      throw connectionError(
-        'auth_unsupported',
-        auth.method === 'bootstrap'
-          ? '服务端只允许本机回环用引导码创建账号'
-          : `服务端未启用「${auth.method}」登录方式`
-      )
-    }
-    if (!auth.username) throw connectionError('credentials_required', '请填写用户名')
-    if (!auth.secret) {
-      throw connectionError(
-        'credentials_required',
-        auth.method === 'password' ? '请填写密码' : '请填写对应的密钥/邀请码'
-      )
-    }
-
-    if (auth.method === 'bootstrap') {
-      captureSession(
-        await loginRequest(AUTH_BOOTSTRAP_OP, {
-          authCode: auth.secret,
-          authUser: auth.username,
-          ...deviceInfo()
+      if (auth.method === 'bootstrap') {
+        captureSession(
+          await loginRequest(AUTH_BOOTSTRAP_OP, {
+            authCode: auth.secret,
+            authUser: auth.username,
+            ...deviceInfo()
+          })
+        )
+      } else if (auth.method === 'invite') {
+        captureSession(
+          await loginRequest(AUTH_LOGIN_OP, {
+            authMethod: 'invite',
+            authCode: auth.secret,
+            authUser: auth.username,
+            ...deviceInfo()
+          })
+        )
+      } else if (auth.method === 'apikey') {
+        captureSession(
+          await loginRequest(AUTH_LOGIN_OP, {
+            authMethod: 'apikey',
+            authUser: auth.username,
+            authKey: auth.secret,
+            ...deviceInfo()
+          })
+        )
+      } else {
+        const step = await loginRequest(AUTH_LOGIN_OP, {
+          authMethod: 'password',
+          authUser: auth.username
         })
-      )
-      return
+        const saltText = typeof step.userSalt === 'string' ? step.userSalt : ''
+        const iterations =
+          typeof step.passwordIterations === 'number' ? step.passwordIterations : 210000
+        if (!saltText) throw connectionError('unauthorized', '服务端没有返回用户盐，无法完成密码登录')
+        // 第一步：本地算出密码派生值（不上线路）；第二步：再用连接盐派生证明
+        const digest = await derivePbkdf2Hex(auth.secret, base64ToBytes(saltText), iterations)
+        const proof = await derivePbkdf2Hex(digest, challenge.salt, challenge.iterations)
+        captureSession(
+          await loginRequest(AUTH_LOGIN_OP, {
+            authMethod: 'password',
+            authUser: auth.username,
+            authProof: proof,
+            ...deviceInfo()
+          })
+        )
+      }
     }
-
-    if (auth.method === 'invite') {
-      captureSession(
-        await loginRequest(AUTH_LOGIN_OP, {
-          authMethod: 'invite',
-          authCode: auth.secret,
-          authUser: auth.username,
-          ...deviceInfo()
-        })
-      )
-      return
-    }
-
-    if (auth.method === 'apikey') {
-      captureSession(
-        await loginRequest(AUTH_LOGIN_OP, {
-          authMethod: 'apikey',
-          authUser: auth.username,
-          authKey: auth.secret,
-          ...deviceInfo()
-        })
-      )
-      return
-    }
-
-    const step = await loginRequest(AUTH_LOGIN_OP, {
-      authMethod: 'password',
-      authUser: auth.username
-    })
-    const saltText = typeof step.userSalt === 'string' ? step.userSalt : ''
-    const iterations =
-      typeof step.passwordIterations === 'number' ? step.passwordIterations : 210000
-    if (!saltText) throw connectionError('unauthorized', '服务端没有返回用户盐，无法完成密码登录')
-    // 第一步：本地算出密码派生值（不上线路）；第二步：再用连接盐派生证明
-    const digest = await derivePbkdf2Hex(auth.secret, base64ToBytes(saltText), iterations)
-    const proof = await derivePbkdf2Hex(digest, challenge.salt, challenge.iterations)
-    captureSession(
-      await loginRequest(AUTH_LOGIN_OP, {
-        authMethod: 'password',
-        authUser: auth.username,
-        authProof: proof,
-        ...deviceInfo()
-      })
-    )
+    return fetchIdentity()
   }
 
   function deviceInfo(): Record<string, unknown> {
@@ -722,7 +743,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
         }
       }
 
-      const completeHandshake = (ack: Record<string, unknown>): void => {
+      const completeHandshake = (ack: Record<string, unknown>, identity: AuthIdentity | null = null): void => {
         const server = readBusinessMap(ack.server)
         compression = typeof ack.compAlg === 'number' ? ack.compAlg : Compression.NONE
         compThreshold = typeof ack.compThreshold === 'number' ? ack.compThreshold : 1024
@@ -742,7 +763,8 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
             ? { maxAssetBytes: server.maxAssetBytes }
             : {}),
           ...(typeof server.wsPath === 'string' ? { wsPath: server.wsPath } : {}),
-          ...(typeof ack.degraded === 'string' ? { degraded: ack.degraded } : {})
+          ...(typeof ack.degraded === 'string' ? { degraded: ack.degraded } : {}),
+          ...(identity ? { identity } : {})
         }
         everConnected = true
         reconnectAttempts = 0
@@ -803,8 +825,8 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
               : []
             void (async () => {
               try {
-                await authenticate(challenge, offered)
-                completeHandshake(ack)
+                const identity = await authenticate(challenge, offered)
+                completeHandshake(ack, identity)
               } catch (error) {
                 failWith(
                   error instanceof RepositoryError

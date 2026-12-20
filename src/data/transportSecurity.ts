@@ -30,7 +30,7 @@ export interface ChannelSecurity {
   readonly allowRawToken: boolean
   /** 页面环境与目标冲突（例如 https 页面连 ws://）。 */
   readonly blocked?: ChannelBlockedReason
-  /** 明文且非回环，只能做无鉴权连接。 */
+  /** 明文且非回环：客户端拒绝发送任何凭据，无法完成登录。 */
   readonly plaintextRemote: boolean
 }
 

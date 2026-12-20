@@ -91,7 +91,15 @@ class FakeV2Socket {
             wsPath: '/ws/v2'
           },
           modOps: [],
-          caps: 0
+          caps: 1,
+          auth: {
+            mode: 'pbkdf2-sha256',
+            salt: Buffer.from(new Uint8Array(16).fill(7)).toString('base64'),
+            iterations: 10000,
+            digest: 'sha256',
+            required: true,
+            methods: ['password', 'apikey', 'session', 'invite', 'bootstrap']
+          }
         })
       })
       return
@@ -128,6 +136,52 @@ class FakeV2Socket {
     if (frame.type !== FrameType.REQ) return
 
     const opId = frame.opId ?? 0
+    if (opId === 33) {
+      const body = decodeCbor(frame.payload ?? new Uint8Array()) as Record<string, unknown>
+      if (typeof body.authProof !== 'string') {
+        this.reply({
+          type: FrameType.RES,
+          reqId: frame.reqId,
+          payload: encodeCborStrings({
+            ok: true,
+            step: 'challenge',
+            userSalt: Buffer.from(new Uint8Array(16).fill(3)).toString('base64'),
+            passwordIterations: 10000,
+            iterations: 10000
+          })
+        })
+        return
+      }
+      this.reply({
+        type: FrameType.RES,
+        reqId: frame.reqId,
+        payload: encodeCborStrings({
+          ok: true,
+          userId: 'usr_1',
+          username: 'alice',
+          role: 'server_admin',
+          permissions: ['server.status.read'],
+          sessionToken: 'ocp_tok_abc0123456789abcdef',
+          sessionExpiresAt: '2099-01-01T00:00:00.000Z'
+        })
+      })
+      return
+    }
+    if (opId === 35) {
+      this.reply({
+        type: FrameType.RES,
+        reqId: frame.reqId,
+        payload: encodeCborStrings({
+          userId: 'usr_1',
+          username: 'alice',
+          displayName: 'Alice',
+          role: 'server_admin',
+          permissions: ['server.status.read'],
+          expiresAt: '2099-01-01T00:00:00.000Z'
+        })
+      })
+      return
+    }
     if (opId === 1) {
       this.reply({
         type: FrameType.RES,
@@ -191,7 +245,7 @@ class FakeV2Socket {
 function client() {
   return createRpcClient({
     baseUrl: 'https://example.com:4318',
-    auth: { method: 'password', username: '', secret: '' },
+    auth: { method: 'password', username: 'alice', secret: 'secret-pass' },
     protocol: 'v2',
     WebSocketImpl: FakeV2Socket as unknown as typeof WebSocket
   })
@@ -217,6 +271,13 @@ describe('rpc v2 client', () => {
       version: '0.3.0',
       apiVersion: 2,
       protocol: 'v2'
+    })
+    expect(hello.identity).toEqual({
+      userId: 'usr_1',
+      username: 'alice',
+      displayName: 'Alice',
+      role: 'server_admin',
+      permissions: ['server.status.read']
     })
     expect(FakeV2Socket.instances[0]?.protocols).toEqual([WS_SUBPROTOCOL_V2])
 

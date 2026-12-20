@@ -30,6 +30,25 @@ import {
 import { createRpcClient, type WireProtocol } from './wsClient'
 import { formatEndpoint, parseEndpoint } from './endpoint'
 import type { ConnectionAuth } from './connectionAuth'
+import {
+  parseAdminRole,
+  parseAdminStatus,
+  parseAdminUser,
+  parseDeviceInfo,
+  parseInviteInfo,
+  parsePermissionDef,
+  parseSessionInfo,
+  type AdminApi
+} from './admin'
+import type { MaintenanceRepairResult, MaintenanceReportResult } from '@oceditor/core'
+
+function compact(input: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(input)) {
+    if (value !== undefined) result[key] = value
+  }
+  return result
+}
 
 export interface RemoteOptions {
   baseUrl: string
@@ -45,9 +64,111 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
   const client = createRpcClient({ baseUrl, auth: options.auth, protocol: options.protocol })
   const objectUrls = new Map<string, string>()
 
+  const admin: AdminApi = {
+    status: async () => parseAdminStatus(await client.call('admin.status', {})),
+
+    listUsers: async () => {
+      const result = await client.call<{ users?: unknown[] }>('admin.users.list', {})
+      return (result?.users ?? []).map(parseAdminUser)
+    },
+
+    createUser: async (input) =>
+      parseAdminUser(await client.call('admin.users.create', compact({ ...input }))),
+
+    updateUser: async (input) =>
+      parseAdminUser(await client.call('admin.users.update', compact({ ...input }))),
+
+    async deleteUser(id) {
+      await client.call('admin.users.delete', { id })
+    },
+
+    async setPassword(id, newPassword) {
+      await client.call('admin.users.setPassword', { id, newPassword })
+    },
+
+    listRoles: async () => {
+      const result = await client.call<{ roles?: unknown[] }>('admin.roles.list', {})
+      return (result?.roles ?? []).map(parseAdminRole)
+    },
+
+    createRole: async (input) =>
+      parseAdminRole(
+        await client.call('admin.roles.create', compact({ ...input }))
+      ),
+
+    updateRole: async (input) =>
+      parseAdminRole(
+        await client.call('admin.roles.update', compact({ ...input }))
+      ),
+
+    async deleteRole(key) {
+      await client.call('admin.roles.delete', { key })
+    },
+
+    listPermissions: async () => {
+      const result = await client.call<{ catalog?: unknown[] }>('admin.permissions.list', {})
+      return (result?.catalog ?? []).map(parsePermissionDef)
+    },
+
+    createPermission: async (input) =>
+      parsePermissionDef(await client.call('admin.permissions.create', compact({ ...input }))),
+
+    updatePermission: async (input) =>
+      parsePermissionDef(await client.call('admin.permissions.update', compact({ ...input }))),
+
+    async deletePermission(code) {
+      await client.call('admin.permissions.delete', { code })
+    },
+
+    listSessions: async () => {
+      const result = await client.call<{ sessions?: unknown[] }>('admin.sessions.list', {})
+      return (result?.sessions ?? []).map(parseSessionInfo)
+    },
+
+    async revokeSession(id) {
+      await client.call('admin.sessions.revoke', { id })
+    },
+
+    listDevices: async () => {
+      const result = await client.call<{ devices?: unknown[] }>('admin.devices.list', {})
+      return (result?.devices ?? []).map(parseDeviceInfo)
+    },
+
+    async revokeDevice(id) {
+      await client.call('admin.devices.revoke', { id })
+    },
+
+    listInvites: async () => {
+      const result = await client.call<{ invites?: unknown[] }>('admin.invites.list', {})
+      return (result?.invites ?? []).map(parseInviteInfo)
+    },
+
+    createInvite: async (input) => {
+      const result = await client.call<{ invite?: unknown; token?: string }>(
+        'admin.invites.create',
+        compact({ ...input })
+      )
+      return {
+        invite: parseInviteInfo(result?.invite),
+        token: typeof result?.token === 'string' ? result.token : ''
+      }
+    },
+
+    async revokeInvite(id) {
+      await client.call('admin.invites.revoke', { id })
+    },
+
+    maintenanceReport: async (projectId) =>
+      client.call<MaintenanceReportResult>('maintenance.report', projectId ? { projectId } : {}),
+
+    maintenanceRepair: async (projectId, safeOnly) =>
+      client.call<MaintenanceRepairResult>('maintenance.repair', { projectId, safeOnly })
+  }
+
   const repository: Repository = {
     mode: 'remote',
     label: `${target.host}:${target.port}`,
+    admin,
 
     async listProjects() {
       return client.call<ProjectMeta[]>('projects.list', {})

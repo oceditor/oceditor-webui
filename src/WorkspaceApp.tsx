@@ -32,6 +32,7 @@ const GlobalSettingsPage = lazy(() =>
   import('./pages/GlobalSettings').then((module) => ({ default: module.GlobalSettingsPage }))
 )
 const ModTabPage = lazy(() => import('./pages/ModTab').then((module) => ({ default: module.ModTabPage })))
+const AdminPage = lazy(() => import('./pages/Admin').then((module) => ({ default: module.AdminPage })))
 
 export function WorkspaceApp() {
   const ready = useAppStore((state) => state.ready)
@@ -62,6 +63,7 @@ export function WorkspaceApp() {
         <Routes>
           <Route path="/" element={<WelcomePage />} />
           <Route path="/settings" element={<GlobalSettingsPage />} />
+          <Route path="/admin" element={<AdminPage />} />
           <Route path="/p/:pid" element={<AppShell />}>
             <Route index element={<Navigate to="overview" replace />} />
             <Route path="overview" element={<OverviewPage />} />

@@ -50,9 +50,12 @@ describe('登录方式', () => {
 })
 
 describe('连接前置校验', () => {
-  it('回环地址免凭据可连', () => {
-    expect(canConnect('ws://127.0.0.1:4318', EMPTY_AUTH)).toBe(true)
-    expect(canConnect('http://localhost:4318', EMPTY_AUTH)).toBe(true)
+  it('回环地址缺少凭据仍被拦截（不再免登录）', () => {
+    expect(canConnect('ws://127.0.0.1:4318', EMPTY_AUTH)).toBe(false)
+    expect(canConnect('http://localhost:4318', EMPTY_AUTH)).toBe(false)
+    expect(connectBlocker('ws://127.0.0.1:4318', EMPTY_AUTH)).toContain('登录')
+    expect(canConnect('ws://127.0.0.1:4318', password)).toBe(true)
+    expect(isLoopbackTarget('ws://127.0.0.1:4318')).toBe(true)
     expect(isLoopbackTarget('https://evil.localhost.example.com')).toBe(false)
   })
 

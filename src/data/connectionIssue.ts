@@ -65,7 +65,7 @@ const COPY: Record<ConnectionIssueKind, IssueCopy> = {
   credentials_required: {
     title: '登录失败：缺少登录凭据',
     detail: '服务端要求登录，但客户端没有可用的用户名或密钥。',
-    hint: '在地址下方选择登录方式，填写用户名与对应的密码、API 密钥（ocp_…）或邀请码；本机回环地址（127.0.0.1）可免登录。',
+    hint: '在地址下方选择登录方式，填写用户名与对应的密码、API 密钥（ocp_…）或邀请码；所有地址（含本机回环）都需要账号登录。',
     retryable: false
   },
   session_expired: {
@@ -219,7 +219,7 @@ export const CLOSE_CODE_MESSAGES: Record<number, string> = {
 export interface ClassifyInput {
   error: unknown
   url: string
-  /** 客户端是否已准备好可用的登录凭据（或走回环免鉴权）。 */
+  /** 客户端是否已准备好可用的登录凭据。 */
   credentialsProvided: boolean
   channel?: ChannelSecurity
   /** 握手失败后的可达性探测结果；不传表示未探测。 */

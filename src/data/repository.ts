@@ -13,9 +13,19 @@ import type {
   Settings,
   SnapshotMeta
 } from '@oceditor/core'
+import type { AdminApi } from './admin'
 
 export type DataSourceMode = 'local' | 'remote'
 export type ExportFormat = 'oce' | 'json' | 'md' | 'html'
+
+/** 登录后的身份与权限标识（由 auth.login / auth.whoami 返回）。 */
+export interface AuthIdentity {
+  userId: string
+  username: string
+  displayName: string
+  role: string
+  permissions: string[]
+}
 
 /** 历史列表项：不含变化明细，明细按需拉取。 */
 export type CommitListItem = Omit<CommitRecord, 'changes'>
@@ -34,6 +44,8 @@ export interface ServerInfo {
   wsPath?: string
   /** schemaHash 不匹配时服务端返回 readonly；客户端据此提示只读。 */
   degraded?: string
+  /** 登录后的身份与权限；连接流程完成后回填。 */
+  identity?: AuthIdentity
 }
 
 export type ConnectionState = 'connected' | 'disconnected' | 'reconnecting'
@@ -85,6 +97,8 @@ export interface BackupList {
 /** 数据源抽象：本地 IndexedDB 与远程 server 必须语义一致。 */ export interface Repository {
   readonly mode: DataSourceMode
   readonly label: string
+  /** 远程数据源提供服务器管理 API；本地模式不提供。 */
+  readonly admin?: AdminApi
   listProjects(): Promise<ProjectMeta[]>
   createProject(input: { name: string; description?: string }): Promise<ProjectMeta>
   renameProject(id: string, name: string, description?: string): Promise<void>

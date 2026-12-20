@@ -7,6 +7,7 @@ import { DataCheckGate } from '../components/DataCheckDialog'
 import { ConflictDialog } from '../components/ConflictDialog'
 import { Badge, Icon, IconButton, cn } from '../components/ui'
 import { useNavItems } from '../ui/registry'
+import { hasAnyAdminPermission } from '../data/admin'
 
 function SaveIndicator() {
   const saveState = useAppStore((state) => state.saveState)
@@ -176,6 +177,7 @@ export function AppShell() {
   const projectLoading = useAppStore((state) => state.projectLoading)
   const openProject = useAppStore((state) => state.openProject)
   const connection = useAppStore((state) => state.connection)
+  const serverInfo = useAppStore((state) => state.serverInfo)
   const toasts = useAppStore((state) => state.toasts)
   const dismissToast = useAppStore((state) => state.dismissToast)
   const theme = useAppStore((state) => state.theme)
@@ -278,6 +280,12 @@ export function AppShell() {
               <Icon name={theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'settings'} />
             </IconButton>
           </div>
+          {hasAnyAdminPermission(serverInfo?.identity) ? (
+            <Link to="/admin" className="nav-item">
+              <Icon name="globe" />
+              服务器管理
+            </Link>
+          ) : null}
           <Link to="/settings" className="nav-item">
             <Icon name="settings" />
             全局设置

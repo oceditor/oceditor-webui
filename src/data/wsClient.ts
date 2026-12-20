@@ -112,7 +112,7 @@ function concatChunks(chunks: Uint8Array[], total: number): Uint8Array {
 
 export function createV1RpcClient(options: RpcClientOptions): RpcClient {
   const wsUrl = toWsUrl(options.baseUrl)
-  // v1 是旧协议：没有账号体系，只能靠服务端回环豁免；其余情况提示升级
+  // v1 是旧协议且没有账号体系：服务端已移除回环免鉴权，v1 无法再完成登录，请升级服务端使用 v2
   const auth = normalizeAuth(options.auth)
   const Impl = options.WebSocketImpl ?? WebSocket
   const channel = inspectChannel(options.baseUrl)
@@ -404,7 +404,7 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
             JSON.stringify({
               v: 1,
               type: 'hello',
-              // v1 没有账号体系与挑战应答，不带任何凭据：只有回环豁免的场景才连得上
+              // v1 没有账号体系与挑战应答，不带任何凭据；服务端已移除回环免鉴权，v1 将无法完成登录
               client: { name: 'oceditor-webui', version: '0.2.0' }
             })
           )

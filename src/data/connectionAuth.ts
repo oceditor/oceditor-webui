@@ -77,7 +77,7 @@ export function isAuthReady(auth: ConnectionAuth): boolean {
   return auth.username.trim().length > 0 && auth.secret.trim().length > 0
 }
 
-/** 目标是否本机回环：回环连接免鉴权，可以不带任何凭据连。 */
+/** 目标是否本机回环：仅用于引导码回环校验与明文传输策略，不作为免登录依据。 */
 export function isLoopbackTarget(url: string): boolean {
   try {
     const target = parseEndpoint(url)
@@ -94,16 +94,16 @@ export function isLoopbackTarget(url: string): boolean {
   }
 }
 
-/** 无法发起连接的原因；可以连时返回 null（用于表单提示）。 */
+/** 无法发起连接的原因；可以连时返回 null（用于表单提示）。所有地址都必须填写完整凭据。 */
 export function connectBlocker(url: string, auth: ConnectionAuth): string | null {
   if (auth.method === 'bootstrap' && !isLoopbackTarget(url)) {
     return '引导码只能在本机回环（127.0.0.1）使用；远程入场请改用邀请码或 API 密钥'
   }
-  if (isAuthReady(auth) || isLoopbackTarget(url)) return null
-  return '请填写用户名与密码 / 密钥；本机回环地址可免登录'
+  if (isAuthReady(auth)) return null
+  return '请填写用户名与密码 / 密钥（所有连接都需要账号登录）'
 }
 
-/** 能否发起连接：填了完整凭据，或目标是本机回环（免鉴权）。 */
+/** 能否发起连接：必须填写完整凭据。 */
 export function canConnect(url: string, auth: ConnectionAuth): boolean {
   return connectBlocker(url, auth) === null
 }
