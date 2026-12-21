@@ -66,7 +66,7 @@ export function IconButton({
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition hover:bg-raised hover:text-ink disabled:opacity-40"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted transition hover:bg-raised hover:text-ink disabled:opacity-40"
     >
       {children}
     </button>
@@ -222,7 +222,7 @@ export function Modal({
           <Dialog.Close asChild>
             <button
               aria-label="关闭"
-              className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-raised hover:text-ink"
+              className="absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-ink"
             >
               <Icon name="close" />
             </button>
@@ -384,6 +384,12 @@ const ICON_PATHS: Record<string, ReactNode> = {
     </>
   ),
   list: <path d="M4 6h16M4 12h16M4 18h16" />,
+  lock: (
+    <>
+      <rect x="4" y="10" width="16" height="10" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </>
+  ),
   command: (
     <>
       <path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z" />

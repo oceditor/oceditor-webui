@@ -18,15 +18,23 @@ import {
 } from '@oceditor/core'
 import {
   RepositoryError,
+  type AuditApi,
   type BackupEntry,
   type BackupList,
   type CommitListItem,
   type ExportFormat,
   type ExportResult,
   type ImportResult,
+  type ProjectMember,
+  type ProjectMembersApi,
   type Repository,
   type ServerInfo
 } from './repository'
+import {
+  parseAuditPage,
+  parseProjectMemberCandidates,
+  parseProjectMembers
+} from './members'
 import { createRpcClient, type WireProtocol } from './wsClient'
 import { formatEndpoint, parseEndpoint } from './endpoint'
 import type { ConnectionAuth } from './connectionAuth'
@@ -165,10 +173,42 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
       client.call<MaintenanceRepairResult>('maintenance.repair', { projectId, safeOnly })
   }
 
+  const members: ProjectMembersApi = {
+    list: async (projectId) =>
+      parseProjectMembers(await client.call('projects.members.list', { id: projectId })),
+
+    candidates: async (projectId) =>
+      parseProjectMemberCandidates(
+        await client.call('projects.members.candidates', { id: projectId })
+      ),
+
+    set: async (projectId, userId, access) =>
+      parseProjectMembers(
+        await client.call('projects.members.set', { id: projectId, userId, access })
+      ),
+
+    remove: async (projectId, userId) =>
+      parseProjectMembers(
+        await client.call('projects.members.remove', { id: projectId, userId })
+      )
+  }
+
+  const audit: AuditApi = {
+    list: async (filters) =>
+      parseAuditPage(await client.call('admin.audit.list', compact({ ...(filters ?? {}) }))),
+
+    listForProject: async (projectId, filters) =>
+      parseAuditPage(
+        await client.call('projects.audit.list', { ...compact({ ...(filters ?? {}) }), id: projectId })
+      )
+  }
+
   const repository: Repository = {
     mode: 'remote',
     label: `${target.host}:${target.port}`,
     admin,
+    members,
+    audit,
 
     async listProjects() {
       return client.call<ProjectMeta[]>('projects.list', {})

@@ -8,6 +8,7 @@ import type {
   CommitResult,
   HistoryBranch,
   Project,
+  ProjectAccess,
   ProjectMeta,
   SearchCacheRecord,
   Settings,
@@ -17,6 +18,67 @@ import type { AdminApi } from './admin'
 
 export type DataSourceMode = 'local' | 'remote'
 export type ExportFormat = 'oce' | 'json' | 'md' | 'html'
+
+/** 工程访问级别（由服务端按当前用户计算）：owner 读写+管理 / write 读写 / read 只读 / none 不可进入。 */
+export type { ProjectAccess }
+
+/** 工程成员：一工程一用户一行。 */
+export interface ProjectMember {
+  userId: string
+  username: string
+  displayName: string
+  access: Exclude<ProjectAccess, 'none'>
+  createdAt: string
+  updatedAt: string
+}
+
+/** 可添加的候选用户（已排除现有成员）。 */
+export interface ProjectMemberCandidate {
+  id: string
+  username: string
+  displayName: string
+}
+
+export interface ProjectMembersApi {
+  list(projectId: string): Promise<ProjectMember[]>
+  candidates(projectId: string): Promise<ProjectMemberCandidate[]>
+  set(projectId: string, userId: string, access: ProjectMember['access']): Promise<ProjectMember[]>
+  remove(projectId: string, userId: string): Promise<ProjectMember[]>
+}
+
+export interface AuditLogEntry {
+  id: string
+  at: string
+  actorId: string | null
+  actorName: string
+  action: string
+  projectId: string | null
+  target: string
+  result: 'ok' | 'denied' | 'failed'
+  ip: string | null
+  details: Record<string, unknown>
+}
+
+export interface AuditFilters {
+  limit?: number
+  before?: string
+  projectId?: string
+  userId?: string
+  action?: string
+  result?: string
+}
+
+export interface AuditPage {
+  logs: AuditLogEntry[]
+  hasMore: boolean
+}
+
+/** 审计日志查询：服务器级（server.audit.read）与工程级（owner/server_admin）共用。 */
+export interface AuditApi {
+  list(filters?: AuditFilters): Promise<AuditPage>
+  /** 工程级日志（owner 或 server_admin）；不提供时成员弹窗隐藏“最近活动”。 */
+  listForProject?(projectId: string, filters?: AuditFilters): Promise<AuditPage>
+}
 
 /** 登录后的身份与权限标识（由 auth.login / auth.whoami 返回）。 */
 export interface AuthIdentity {
@@ -99,6 +161,10 @@ export interface BackupList {
   readonly label: string
   /** 远程数据源提供服务器管理 API；本地模式不提供。 */
   readonly admin?: AdminApi
+  /** 远程数据源提供工程成员管理 API；本地模式不提供（入口自然隐藏）。 */
+  readonly members?: ProjectMembersApi
+  /** 远程数据源提供审计日志查询；本地模式不提供。 */
+  readonly audit?: AuditApi
   listProjects(): Promise<ProjectMeta[]>
   createProject(input: { name: string; description?: string }): Promise<ProjectMeta>
   renameProject(id: string, name: string, description?: string): Promise<void>
@@ -183,8 +249,16 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+const INLINE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+/** data: 内联 mime 白名单：仅栅格图片原样保留，其余（含 SVG/HTML）降级为 application/octet-stream。 */
+export function inlineMime(raw: string): string {
+  const mime = raw.trim().toLowerCase()
+  return INLINE_IMAGE_MIMES.has(mime) ? mime : 'application/octet-stream'
+}
+
 export function dataUrl(mime: string, bytes: Uint8Array): string {
-  return `data:${mime};base64,${bytesToBase64(bytes)}`
+  return `data:${inlineMime(mime)};base64,${bytesToBase64(bytes)}`
 }
 
 export async function blobBytes(url: string): Promise<Uint8Array> {

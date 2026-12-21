@@ -29,6 +29,7 @@ import {
   type EntityKind,
   type HistoryBranch,
   type Project,
+  type ProjectAccess,
   type ProjectMeta,
   type ProjectMetaPatch,
   type RepairResult,
@@ -115,6 +116,8 @@ interface AppState {
   projectsLoading: boolean
   project: Project | null
   projectLoading: boolean
+  /** 当前工程的访问级别（服务端计算）；本地模式视为 owner。 */
+  projectAccess: ProjectAccess | null
   branches: HistoryBranch[]
   currentBranchId: string | null
   saveState: SaveState
@@ -698,6 +701,11 @@ export const useAppStore = create<AppState>((set, get) => {
   ): Promise<'ok' | 'conflict' | 'offline' | 'error'> => {
     const project = get().project
     if (!project) return 'error'
+    if (get().projectAccess === 'read') {
+      // 只读工程：保留待提交内容，避免把用户输入静默清空
+      get().toast('当前工程为只读，你没有写入权限', 'error')
+      return 'error'
+    }
     const { connection, repo } = get()
     const snapshot = capturePending()
     const changes = collectChanges(project)
@@ -962,6 +970,7 @@ export const useAppStore = create<AppState>((set, get) => {
     projectsLoading: false,
     project: null,
     projectLoading: false,
+    projectAccess: null,
     branches: [],
     currentBranchId: null,
     saveState: 'idle',
@@ -1016,6 +1025,7 @@ export const useAppStore = create<AppState>((set, get) => {
         repo,
         serverInfo: info,
         project: null,
+        projectAccess: null,
         projectLoading: false,
         saveState: 'idle',
         saveError: null,
@@ -1066,6 +1076,7 @@ export const useAppStore = create<AppState>((set, get) => {
         repo: createLocalRepository(),
         serverInfo: null,
         project: null,
+        projectAccess: null,
         projectLoading: false,
         saveState: 'idle',
         saveError: null,
@@ -1187,8 +1198,11 @@ export const useAppStore = create<AppState>((set, get) => {
           commitsSinceSnapshot = 0
         }
         const initialIndex = await loadSearchIndex(get().repo, project)
+        const projectAccess: ProjectAccess =
+          connection.mode === 'local' ? 'owner' : loaded.access ?? 'write'
         set({
           project,
+          projectAccess,
           projectLoading: false,
           branches: branchRows,
           currentBranchId,
@@ -1226,6 +1240,7 @@ export const useAppStore = create<AppState>((set, get) => {
       resetPending()
       set({
         project: null,
+        projectAccess: null,
         branches: [],
         currentBranchId: null,
         searchIndex: null,
@@ -1539,6 +1554,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const next = await get().repo.loadProject(project.id)
       set({
         project: next,
+        projectAccess: connection.mode === 'local' ? 'owner' : next.access ?? get().projectAccess,
         saveState: 'saved',
         saveError: null,
         syncState: 'synced',

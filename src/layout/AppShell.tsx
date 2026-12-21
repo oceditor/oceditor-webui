@@ -8,6 +8,7 @@ import { ConflictDialog } from '../components/ConflictDialog'
 import { Badge, Icon, IconButton, cn } from '../components/ui'
 import { useNavItems } from '../ui/registry'
 import { hasAnyAdminPermission } from '../data/admin'
+import { ProjectMembersDialog } from '../components/ProjectMembersDialog'
 
 function SaveIndicator() {
   const saveState = useAppStore((state) => state.saveState)
@@ -186,8 +187,11 @@ export function AppShell() {
   const navItems = useNavItems()
   const sidebarOpen = useAppStore((state) => state.sidebarOpen)
   const setSidebarOpen = useAppStore((state) => state.setSidebarOpen)
+  const repo = useAppStore((state) => state.repo)
+  const projectAccess = useAppStore((state) => state.projectAccess)
 
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [membersOpen, setMembersOpen] = useState(false)
 
   useEffect(() => {
     if (pid && project?.id !== pid && !projectLoading) {
@@ -310,9 +314,16 @@ export function AppShell() {
             <span className="ml-auto hidden rounded border border-line px-1 text-[10px] sm:inline">Ctrl K</span>
           </button>
           <div className="ml-auto flex items-center gap-2">
+            {projectAccess === 'read' ? <Badge tone="warning">只读</Badge> : null}
             <SaveIndicator />
             <ConnectionIndicator />
             <PushIndicator />
+            {project && repo.mode === 'remote' && repo.members &&
+            (projectAccess === 'owner' || hasAnyAdminPermission(serverInfo?.identity)) ? (
+              <IconButton label="工程成员" onClick={() => setMembersOpen(true)}>
+                <Icon name="users" />
+              </IconButton>
+            ) : null}
             {project ? (
               <IconButton label="导出工程" onClick={() => void useAppStore.getState().exportProject('oce')}>
                 <Icon name="download" />
@@ -327,6 +338,13 @@ export function AppShell() {
       </div>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      {project ? (
+        <ProjectMembersDialog
+          open={membersOpen}
+          onOpenChange={setMembersOpen}
+          projectId={project.id}
+        />
+      ) : null}
       <DataCheckGate />
       <ConflictDialog />
 

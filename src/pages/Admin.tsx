@@ -16,6 +16,7 @@ import {
   type SessionInfo
 } from '../data/admin'
 import { formatBytes } from '../lib/format'
+import { AuditLogList } from '../components/AuditLogList'
 import {
   Badge,
   Button,
@@ -31,7 +32,7 @@ import {
   cn
 } from '../components/ui'
 
-type TabId = 'ops' | 'users' | 'roles' | 'permissions' | 'sessions' | 'invites'
+type TabId = 'ops' | 'users' | 'roles' | 'permissions' | 'sessions' | 'invites' | 'audit'
 
 function formatDateTime(iso: string | null): string {
   if (!iso) return '—'
@@ -92,6 +93,7 @@ export function AdminPage() {
       result.push({ id: 'sessions', label: '会话与设备' })
     }
     if (hasPermission(identity, 'server.invites.read')) result.push({ id: 'invites', label: '邀请码' })
+    if (hasPermission(identity, 'server.audit.read')) result.push({ id: 'audit', label: '日志' })
     return result
   }, [identity])
 
@@ -208,6 +210,8 @@ export function AdminPage() {
         } else if (target === 'invites') {
           setInvites(await admin.listInvites())
           await loadRolesQuietly()
+        } else if (target === 'audit') {
+          if (hasPermission(identity, 'server.users.read')) setUsers(await admin.listUsers())
         }
         setLoadedTab(target)
       } catch (error) {
@@ -502,7 +506,7 @@ export function AdminPage() {
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                'rounded-lg border px-3 py-1.5 text-sm transition',
+                'rounded-full border px-3 py-1.5 text-sm transition',
                 tab === item.id
                   ? 'border-accent bg-accent-soft font-medium text-accent'
                   : 'border-line text-muted hover:bg-raised hover:text-ink'
@@ -1141,6 +1145,22 @@ export function AdminPage() {
                       </li>
                     ))}
                   </ul>
+                )}
+              </section>
+            ) : null}
+            {tab === 'audit' ? (
+              <section className="card-pad space-y-3">
+                <h2 className="section-title">审计日志</h2>
+                {repo.audit ? (
+                  <AuditLogList
+                    load={(filters) => repo.audit!.list(filters)}
+                    showFilters
+                    users={users.map((user) => ({ id: user.id, name: user.name }))}
+                    projects={projects.map((project) => ({ id: project.id, name: project.name }))}
+                    emptyHint="登录、授权、越权被拒、工程导入导出等记录会显示在这里。"
+                  />
+                ) : (
+                  <p className="text-sm text-muted">当前数据源不提供审计日志。</p>
                 )}
               </section>
             ) : null}

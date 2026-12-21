@@ -147,6 +147,11 @@ class AuthSocket {
 
   private async handle(frame: Frame): Promise<void> {
     if (frame.type === FrameType.HELLO) {
+      // 与真实服务端一致：HELLO 必须携带 connEpoch=0（重连也不能沿用旧代际）
+      if (frame.connEpoch !== 0) {
+        this.bye(4400, 'HELLO 的 connEpoch 必须为 0')
+        return
+      }
       this.ack(AuthSocket.mode === 'challenge')
       return
     }

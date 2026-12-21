@@ -18,8 +18,10 @@ import {
   Input,
   Modal,
   Spinner,
-  Textarea
+  Textarea,
+  cn
 } from '../components/ui'
+import { PROJECT_ACCESS_LABELS, PROJECT_ACCESS_TONES } from '../data/members'
 
 export function WelcomePage() {
   const navigate = useNavigate()
@@ -258,25 +260,49 @@ export function WelcomePage() {
             />
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              {projects.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  onClick={() => open(project.id)}
-                  className="card card-pad group flex flex-col items-start gap-2 text-left transition hover:border-accent/40 hover:shadow-sm"
-                >
-                  <div className="flex w-full items-start justify-between gap-2">
-                    <span className="text-sm font-semibold leading-tight">{project.name}</span>
-                    <Badge>{project.entityCount} 个实体</Badge>
-                  </div>
-                  <p className="line-clamp-2 min-h-9 text-xs leading-relaxed text-muted">
-                    {project.description || '暂无简介'}
-                  </p>
-                  <span className="text-[11px] text-muted">
-                    更新于 {formatRelative(project.updatedAt)} · revision {project.revision}
-                  </span>
-                </button>
-              ))}
+              {projects.map((project) => {
+                const access = project.access
+                const locked = access === 'none'
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => {
+                      if (locked) {
+                        toast('你没有该工程的访问权限，请联系工程所有者', 'error')
+                        return
+                      }
+                      open(project.id)
+                    }}
+                    aria-disabled={locked}
+                    className={cn(
+                      'card card-pad group flex flex-col items-start gap-2 text-left transition',
+                      locked
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'hover:border-accent/40 hover:shadow-sm'
+                    )}
+                  >
+                    <div className="flex w-full items-start justify-between gap-2">
+                      <span className="text-sm font-semibold leading-tight">{project.name}</span>
+                      {access ? (
+                        <Badge tone={PROJECT_ACCESS_TONES[access]}>
+                          {locked ? <Icon name="lock" size={12} /> : null}
+                          {PROJECT_ACCESS_LABELS[access]}
+                        </Badge>
+                      ) : (
+                        <Badge>{project.entityCount} 个实体</Badge>
+                      )}
+                    </div>
+                    <p className="line-clamp-2 min-h-9 text-xs leading-relaxed text-muted">
+                      {project.description || '暂无简介'}
+                    </p>
+                    <span className="text-[11px] text-muted">
+                      更新于 {formatRelative(project.updatedAt)} · revision {project.revision} ·{' '}
+                      {project.entityCount} 个实体
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           )}
         </section>

@@ -38,6 +38,7 @@ const {
   Encoding,
   ERROR_NAMES,
   FrameType,
+  IDEMPOTENT_OPS,
   OP_IDS,
   PROTOCOL_LIMITS,
   WS_PATH_V2,
@@ -176,6 +177,7 @@ interface DownloadState {
   meta: { mime?: string; filename?: string; size?: number } | null
   chunks: Uint8Array[]
   nextSeq: number
+  receivedBytes: number
 }
 
 type PendingPhase = 'call' | 'download' | 'upload-ready' | 'upload-result'
@@ -210,6 +212,12 @@ function readBye(frame: V2Frame): ByeInfo {
   return { closeCode, ...(code ? { code } : {}), ...(message ? { message } : {}) }
 }
 
+/** 明文且非回环通道上的 BYE 可被中间人伪造：只保留诊断信息，不把 closeCode 当作可信关闭原因。 */
+function policyBye(info: ByeInfo, channel: ChannelSecurity): ByeInfo {
+  if (channel.secure || channel.loopback) return info
+  return { closeCode: 0, ...(info.code ? { code: info.code } : {}), ...(info.message ? { message: info.message } : {}) }
+}
+
 export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   const wsUrl = toV2WsUrl(options.baseUrl)
   const auth = normalizeAuth(options.auth)
@@ -229,7 +237,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   let connEpoch = 0
   let compression = Compression.NONE as number
   let compThreshold = 1024
-  let minRatio = 115
+  let minRatio = 87
   let heartbeatMs = HEARTBEAT_INTERVAL
   let expectedEpoch: number | null = null
   let lastBye: ByeInfo | null = null
@@ -397,7 +405,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   }
 
   function handleFrame(frame: V2Frame): void {
-    if (expectedEpoch !== null && frame.connEpoch !== 0 && frame.connEpoch !== expectedEpoch) return
+    if (expectedEpoch !== null && frame.connEpoch !== expectedEpoch) return
 
     if (
       frame.type === FrameType.PONG ||
@@ -407,7 +415,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
       return
 
     if (frame.type === FrameType.BYE) {
-      lastBye = readBye(frame)
+      lastBye = policyBye(readBye(frame), channel)
       lastErrorCode = byeErrorCode(lastBye)
       const code = byeErrorCode(lastBye)
       rejectAll(
@@ -431,7 +439,20 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
         entry.reject(new RepositoryError('分片序号不连续', 'invalid_frame'))
         return
       }
-      entry.stream.chunks.push(logical.payload ?? new Uint8Array(0))
+      const chunk = logical.payload ?? new Uint8Array(0)
+      const declaredSize =
+        typeof entry.stream.meta?.size === 'number' && entry.stream.meta.size >= 0
+          ? entry.stream.meta.size
+          : PROTOCOL_LIMITS.maxExportBytes
+      const cap = Math.min(declaredSize, PROTOCOL_LIMITS.maxExportBytes)
+      if (entry.stream.receivedBytes + chunk.byteLength > cap) {
+        pending.delete(reqId)
+        clearTimeout(entry.timer)
+        entry.reject(new RepositoryError('下载内容超过声明大小上限', 'payload_too_large'))
+        return
+      }
+      entry.stream.receivedBytes += chunk.byteLength
+      entry.stream.chunks.push(chunk)
       entry.stream.nextSeq += 1
       if (frame.flags?.more) return
       completeDownload(reqId, entry)
@@ -475,7 +496,8 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
             size: typeof meta.size === 'number' ? meta.size : undefined
           },
           chunks: [],
-          nextSeq: 0
+          nextSeq: 0,
+          receivedBytes: 0
         }
         clearTimeout(entry.timer)
         entry.timer = setTimeout(() => {
@@ -562,7 +584,9 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   async function tryResumeSession(): Promise<boolean> {
     if (!sessionToken) return false
     try {
-      captureSession(await loginRequest(AUTH_LOGIN_OP, { authMethod: 'session', sessionToken }))
+      captureSession(
+        await loginRequest(AUTH_LOGIN_OP, { authMethod: 'session', sessionToken, deviceId })
+      )
       return true
     } catch (error) {
       if (
@@ -669,8 +693,21 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
         const iterations =
           typeof step.passwordIterations === 'number' ? step.passwordIterations : 210000
         if (!saltText) throw connectionError('unauthorized', '服务端没有返回用户盐，无法完成密码登录')
+        // 派生参数属于不可信输入：限制迭代次数范围并校验盐格式，防止被降级为 1 次迭代
+        if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 1_000_000) {
+          throw connectionError('auth_unsupported', '服务端下发的密码派生迭代次数非法')
+        }
+        let userSalt: Uint8Array
+        try {
+          userSalt = base64ToBytes(saltText)
+        } catch {
+          throw connectionError('auth_unsupported', '服务端下发的用户盐格式非法')
+        }
+        if (userSalt.byteLength < 8) {
+          throw connectionError('auth_unsupported', '服务端下发的用户盐长度不足')
+        }
         // 第一步：本地算出密码派生值（不上线路）；第二步：再用连接盐派生证明
-        const digest = await derivePbkdf2Hex(auth.secret, base64ToBytes(saltText), iterations)
+        const digest = await derivePbkdf2Hex(auth.secret, userSalt, iterations)
         const proof = await derivePbkdf2Hex(digest, challenge.salt, challenge.iterations)
         captureSession(
           await loginRequest(AUTH_LOGIN_OP, {
@@ -712,6 +749,8 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
       }
       socket = ws
       ws.binaryType = 'arraybuffer'
+      // 新连接 HELLO 必须使用 connEpoch=0；重连时不能沿用上一代连接的服务端代际
+      connEpoch = 0
       expectedEpoch = null
       lastBye = null
       lastErrorCode = undefined
@@ -747,7 +786,10 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
         const server = readBusinessMap(ack.server)
         compression = typeof ack.compAlg === 'number' ? ack.compAlg : Compression.NONE
         compThreshold = typeof ack.compThreshold === 'number' ? ack.compThreshold : 1024
-        minRatio = typeof ack.compMinRatio === 'number' ? ack.compMinRatio : 115
+        minRatio = Math.max(
+          10,
+          Math.min(100, typeof ack.compMinRatio === 'number' ? ack.compMinRatio : 87)
+        )
         const heartbeatSec = typeof ack.heartbeatSec === 'number' ? ack.heartbeatSec : 20
         heartbeatMs = Math.max(5, Math.min(60, heartbeatSec)) * 1000
         info = {
@@ -787,7 +829,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
         }
 
         if (frame.type === FrameType.BYE && !settled) {
-          const bye = readBye(frame)
+          const bye = policyBye(readBye(frame), channel)
           lastBye = bye
           const code = byeErrorCode(bye)
           lastErrorCode = code
@@ -898,7 +940,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
           authModes: [AUTH_MODE]
         }
         try {
-          sendFrame({ type: FrameType.HELLO, payload: encodeCbor(hello) })
+          sendFrame({ type: FrameType.HELLO, connEpoch: 0, payload: encodeCbor(hello) })
         } catch (error) {
           finish(() =>
             reject(
@@ -970,6 +1012,21 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
     await connect()
   }
 
+  function randomUuid(): string {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+    const hex = randomHex(16)
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  }
+
+  /** 非幂等写 op 自动附加幂等键；auth.* 与只读/幂等 op 不附加。 */
+  function withIdempotencyKey(op: string, payload: unknown): unknown {
+    const opId = OP_IDS[op as keyof typeof OP_IDS]
+    if (opId === undefined || IDEMPOTENT_OPS.includes(opId) || op.startsWith('auth.')) return payload
+    if (payload === undefined) return { idempotencyKey: randomUuid() }
+    if (!isStringKeyedObject(payload) || 'idempotencyKey' in payload) return payload
+    return { ...payload, idempotencyKey: randomUuid() }
+  }
+
   async function call<T>(op: string, payload?: unknown): Promise<T> {
     await ensureConnected()
     const reqId = ++counter
@@ -977,11 +1034,12 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
       requestEntry(reqId, 'call', REQUEST_TIMEOUT, resolve as (value: unknown) => void, reject)
     })
     try {
+      const requestPayload = withIdempotencyKey(op, payload)
       sendFrame({
         type: FrameType.REQ,
         opId: OP_IDS[op as keyof typeof OP_IDS],
         reqId,
-        payload: payload === undefined ? new Uint8Array(0) : encodeCbor(payload)
+        payload: requestPayload === undefined ? new Uint8Array(0) : encodeCbor(requestPayload)
       })
     } catch (error) {
       pending.delete(reqId)
@@ -1094,7 +1152,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
         timer,
         resolve: resolve as (value: unknown) => void,
         reject,
-        stream: { meta: null, chunks: [], nextSeq: 0 }
+        stream: { meta: null, chunks: [], nextSeq: 0, receivedBytes: 0 }
       })
     })
     try {

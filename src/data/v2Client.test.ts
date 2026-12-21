@@ -71,6 +71,11 @@ class FakeV2Socket {
 
   private handle(frame: Frame): void {
     if (frame.type === FrameType.HELLO) {
+      // 与真实服务端一致：HELLO 必须携带 connEpoch=0（重连也不能沿用旧代际）
+      if (frame.connEpoch !== 0) {
+        this.close(4400)
+        return
+      }
       const hello = decodeCbor(frame.payload ?? new Uint8Array()) as Record<string, unknown>
       this.reply({
         type: FrameType.HELLO_ACK,
