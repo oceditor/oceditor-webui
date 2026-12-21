@@ -1,1 +1,0 @@
-import{r as o,a as f}from"./index-Bta5hRUq.js";function l(t){const[u,r]=o.useState(void 0),s=f(e=>e.assetUrl);return o.useEffect(()=>{let e=!0;return t?(s(t).then(a=>{e&&r(a)}).catch(()=>{e&&r(void 0)}),()=>{e=!1}):(r(void 0),()=>{e=!1})},[t,s]),u}export{l as u};
