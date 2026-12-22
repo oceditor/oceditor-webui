@@ -1,0 +1,104 @@
+name: Deploy Alpha Web UI
+
+on:
+  push:
+    branches: [alpha]
+    paths:
+      - 'pages/**'
+      - '.github/workflows/deploy-alpha-pages.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          path: stable
+
+      - uses: actions/checkout@v4
+        with:
+          ref: alpha
+          path: alpha-src
+
+      - name: Assemble Pages site
+        run: |
+          mkdir -p site/alpha
+          cp -R stable/pages/. site/
+          if [ -d alpha-src/pages ]; then
+            cp -R alpha-src/pages/. site/alpha/
+          fi
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: webui-alpha
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Resolve alpha version
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=${VERSION}-alpha" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}-alpha"
+
+      - name: Generate release notes
+        run: node scripts/changelog.mjs --channel alpha --output release-notes.md
+
+      - name: Package alpha pages
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          ZIP="oceditor-webui-${VERSION}.zip"
+          zip -qr "$ZIP" pages
+          sha256sum "$ZIP" > "${ZIP}.sha256"
+
+      - name: Update rolling alpha tag
+        run: |
+          git tag -f alpha
+          git push --force origin refs/tags/alpha
+
+      - name: Publish alpha prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: alpha
+          name: OCEditor WebUI Alpha
+          body_path: release-notes.md
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            oceditor-webui-*-alpha.zip
+            oceditor-webui-*-alpha.zip.sha256

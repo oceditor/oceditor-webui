@@ -28,11 +28,30 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: master
+          path: stable
+
+      - uses: actions/checkout@v4
+        with:
+          ref: alpha
+          path: alpha-src
+
+      - name: Assemble Pages site
+        run: |
+          mkdir -p site/alpha
+          cp -R stable/pages/. site/
+          if [ -d alpha-src/pages ]; then
+            cp -R alpha-src/pages/. site/alpha/
+          fi
+
       - uses: actions/configure-pages@v5
         with:
           enablement: true
+
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: pages
+          path: site
+
       - id: deployment
         uses: actions/deploy-pages@v4

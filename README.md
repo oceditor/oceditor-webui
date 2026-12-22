@@ -15,7 +15,11 @@ WebUI 是一个纯静态 SPA，支持两种使用方式：
 
 > 提示：本部署版本为OCEditor WebUI 0.3.0。由于[毁灭性更新](https://github.com/oceditor/oceditor-server/commit/f6a4fe53fb12924288dc27de3872c15a3a8012d5)的因素，已不再支持0.2.0及以下的OCEditor Server
 
-[https://oceditor.github.io/oceditor-webui](https://oceditor.github.io/oceditor-webui)
+稳定版：[https://oceditor.github.io/oceditor-webui](https://oceditor.github.io/oceditor-webui)
+
+Alpha 预览：[https://oceditor.github.io/oceditor-webui/alpha/](https://oceditor.github.io/oceditor-webui/alpha/)
+
+`alpha` 分支是独立预发布通道，推送后由 `.github/workflows/deploy-alpha-pages.yml` 将 `alpha` 分支的 `pages/` 部署到稳定站点的 `/alpha/` 子路径，并更新滚动 tag `alpha` 对应的 prerelease；稳定版与 Alpha 的更新说明由 `scripts/changelog.mjs` 和 `CHANGELOG.md` 维护。Alpha 静态产物需在包含 `oceditor-core` / `oceditor-workspace` 的完整工作区中重新执行 `pnpm run build:pages` 后提交。
 
 ## 无法访问站点时的替代方案
 
