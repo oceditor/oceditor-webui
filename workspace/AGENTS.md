@@ -1,6 +1,6 @@
 # Agent 协作规则
 
-本目录（`packages/oceditor-workspace`）是一个独立的 Git 仓库。完成代码任务后，按本规则自行提交，不需要人工确认。
+本目录（`workspace/`）隶属于 `oceditor-webui` 仓库，不再作为独立 Git 仓库维护。完成代码任务后，按本规则在 `oceditor-webui` 仓库中自行提交，不需要人工确认。
 
 ## 1. 提交时机
 

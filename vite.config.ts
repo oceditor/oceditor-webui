@@ -3,10 +3,9 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-const coreEntry = fileURLToPath(new URL('../oceditor-core/src/index.ts', import.meta.url))
-const coreBrowserEntry = fileURLToPath(
-  new URL('../oceditor-core/src/browser/index.ts', import.meta.url)
-)
+// @oceditor/core 通过 node_modules 解析：独立仓库安装 GitHub 依赖，monorepo 内由本地 core 链接
+const coreEntry = fileURLToPath(import.meta.resolve('@oceditor/core'))
+const coreBrowserEntry = fileURLToPath(import.meta.resolve('@oceditor/core/browser'))
 
 // sakura 模式：通过环境变量注入证书文件路径，启用 HTTPS
 const sakuraCert = process.env.SAKURA_CERT

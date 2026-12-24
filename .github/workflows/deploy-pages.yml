@@ -1,8 +1,7 @@
 name: Deploy GitHub Pages
 
 # 发布源固定为仓库根目录下的 /pages（构建产物目录）
-# 产物由本地 `pnpm run build:pages` 生成并提交，CI 不再执行构建：
-# 本仓库依赖 oceditor-core / oceditor-workspace 的 workspace 包，单独 checkout 无法安装依赖。
+# 产物由本地 `npm run build:pages` 生成并提交，CI 不再执行构建。
 on:
   push:
     branches: [master]

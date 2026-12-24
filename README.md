@@ -30,15 +30,15 @@ npx --yes serve@14 pages --listen 4173
 
 ### 从源码开发
 
-本仓库包含浏览器宿主代码 `src/` 与预构建产物 `pages/`。源码依赖 `@oceditor/workspace` 和 `@oceditor/core`，需在包含它们的完整 OCEditor pnpm monorepo 中构建：
+本仓库已内置共享工作台源码 `workspace/`（`@oceditor/workspace`），并直接从 GitHub 拉取 `@oceditor/core`，单独克隆即可开发。在仓库根目录执行：
 
-```powershell
-pnpm install
-pnpm dev:webui                                              # 启动开发服务器
-pnpm --filter @oceditor/webui run build:pages               # 重新生成 pages/ 静态产物
+```bash
+npm install        # 首次安装依赖（会从 GitHub 获取 oceditor-core#alpha，需要本机有 Git）
+npm run dev        # 启动开发服务器
+npm run build:pages  # 重新生成 pages/ 静态产物
 ```
 
-在 `packages/oceditor-webui` 目录内也可以直接运行 `rebuild-pages.bat`（内部执行 `pnpm run build:pages`）重新生成 `pages/`。单独克隆本仓库时只能使用预构建的 `pages/`，无法独立完成源码构建。
+在 Windows 下也可以直接运行 `rebuild-pages.bat`（内部执行 `npm run build:pages`）重新生成 `pages/`。同样可以在完整的 OCEditor pnpm monorepo 中执行 `pnpm install`、`pnpm dev:webui`、`pnpm --filter @oceditor/webui run build:pages`。
 
 ## 你可能关心的问题
 
@@ -64,7 +64,7 @@ pnpm --filter @oceditor/webui run build:pages               # 重新生成 pages
 
 ### 如何更新 `pages/`？Alpha 通道是什么？
 
-`pages/` 是预构建产物，需要在完整 monorepo 中执行 `pnpm --filter @oceditor/webui run build:pages`（或在 webui 目录运行 `rebuild-pages.bat`）后提交。`alpha` 分支是独立预发布通道，更新会部署到稳定站点的 `/alpha/` 子路径，内容可能不稳定，尝鲜请使用预览地址。
+`pages/` 是预构建产物，需要在仓库根目录执行 `npm run build:pages`（或在完整 monorepo 中执行 `pnpm --filter @oceditor/webui run build:pages`，Windows 也可运行 `rebuild-pages.bat`）后提交。`alpha` 分支是独立预发布通道，更新会部署到稳定站点的 `/alpha/` 子路径，内容可能不稳定，尝鲜请使用预览地址。
 
 ### 可以部署到自己的服务器吗？
 
@@ -103,7 +103,7 @@ WebUI 与 OCEditor 桌面端共用 `@oceditor/workspace`，功能一致：
 
 ## 进阶参考
 
-- 仓库结构：`src/`（浏览器宿主与连接适配）、`pages/`（GitHub Pages 预构建产物）、`public/`、`scripts/`、`.github/workflows/`。
-- 上游依赖：`@oceditor/core`（模型、存储与服务）与共享包 `@oceditor/workspace`（工作台界面）；相关仓库：[oceditor-core](https://github.com/oceditor/oceditor-core)、[oceditor-server](https://github.com/oceditor/oceditor-server)、[oceditor-client](https://github.com/oceditor/oceditor-client)（Windows/Android 客户端）。
+- 仓库结构：`src/`（浏览器宿主与连接适配）、`workspace/`（共享工作台 `@oceditor/workspace`：页面、组件、store、数据访问与样式）、`pages/`（GitHub Pages 预构建产物）、`public/`、`scripts/`、`.github/workflows/`。
+- 上游依赖：`@oceditor/core`（模型、存储与服务，通过 GitHub 依赖 `github:oceditor/oceditor-core#alpha` 引入）；相关仓库：[oceditor-core](https://github.com/oceditor/oceditor-core)、[oceditor-server](https://github.com/oceditor/oceditor-server)、[oceditor-client](https://github.com/oceditor/oceditor-client)（Windows/Android 客户端）。
 - 更新记录见 [CHANGELOG.md](./CHANGELOG.md)；稳定版与 Alpha 的发布说明由 `scripts/changelog.mjs` 读取 `CHANGELOG.md` 生成。
-- Alpha 静态产物需在完整工作区重新执行 `pnpm --filter @oceditor/webui run build:pages` 后提交，推送 `alpha` 分支会触发 `.github/workflows/deploy-alpha-pages.yml` 部署到稳定站点的 `/alpha/` 并更新滚动 tag `alpha` 对应的 prerelease。
+- Alpha 静态产物需重新执行 `npm run build:pages` 后提交，推送 `alpha` 分支会触发 `.github/workflows/deploy-alpha-pages.yml` 部署到稳定站点的 `/alpha/` 并更新滚动 tag `alpha` 对应的 prerelease。
