@@ -394,6 +394,20 @@ const ICON_PATHS: Record<string, ReactNode> = {
     <>
       <path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z" />
     </>
+  ),
+  layers: (
+    <>
+      <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+      <path d="m3 13 9 5 9-5" />
+      <path d="m3 18 9 5 9-5" />
+    </>
+  ),
+  radar: (
+    <>
+      <path d="M12 3 20 8v8l-8 5-8-5V8l8-5Z" />
+      <path d="M12 3v18M4 8l16 8M20 8 4 16" />
+      <circle cx="12" cy="12" r="2" />
+    </>
   )
 }
 

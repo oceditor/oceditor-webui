@@ -216,7 +216,12 @@ const collectionOf: Record<EntityKind, keyof Project['entities']> = {
   relation: 'relations',
   event: 'events',
   map: 'maps',
-  document: 'documents'
+  document: 'documents',
+  work: 'works',
+  workNode: 'workNodes',
+  currency: 'currencies',
+  chartTemplate: 'chartTemplates',
+  chart: 'charts'
 }
 
 function syncProjectChanges(previous: Project, next: Project): void {
@@ -1163,7 +1168,7 @@ export const useAppStore = create<AppState>((set, get) => {
       })
       try {
         const [loaded, branchRows] = await Promise.all([
-          get().repo.loadProject(id),
+          get().repo.loadMetadataProject(id),
           get().repo.listBranches(id).catch(() => [] as HistoryBranch[])
         ])
         const storedBranchId = loadBranchId(id)

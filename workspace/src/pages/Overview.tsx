@@ -12,6 +12,7 @@ import {
   type EntityKind
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { useContentStore } from '../app/contentStore'
 import { ActivityChart, BarChart, DonutChart } from '../components/charts'
 import { formatRelative } from '../lib/format'
 import { Badge, Button, EmptyState, Icon, PageHeader, Spinner } from '../components/ui'
@@ -22,16 +23,26 @@ const KIND_LABEL: Record<EntityKind, string> = {
   relation: '关系',
   event: '事件',
   map: '地图',
-  document: '正文'
+  document: '正文',
+  work: '作品',
+  workNode: '目录节点',
+  currency: '货币',
+  chartTemplate: '五维图模板',
+  chart: '五维图'
 }
 
 const KIND_PATH: Record<EntityKind, string> = {
   character: 'characters',
-  worldEntry: 'world',
+  worldEntry: 'works/wrk_default_worldbook',
   relation: 'graph',
   event: 'timeline',
   map: 'maps',
-  document: 'write'
+  document: 'works/wrk_default_novel',
+  work: 'works',
+  workNode: 'works',
+  currency: 'works',
+  chartTemplate: 'charts',
+  chart: 'charts'
 }
 
 const RELATION_COLORS: Record<string, string> = {
@@ -55,6 +66,7 @@ export function OverviewPage() {
   const projectLoading = useAppStore((state) => state.projectLoading)
   const updateEntity = useAppStore((state) => state.updateEntity)
   const listCommits = useAppStore((state) => state.listCommits)
+  const contentShell = useContentStore((state) => state.shell)
   const [activity, setActivity] = useState<ActivityPoint[]>([])
   const revision = project?.revision ?? null
 
@@ -161,6 +173,37 @@ export function OverviewPage() {
           </button>
         ))}
       </div>
+
+      {contentShell && contentShell.works.length > 0 ? (
+        <section className="card card-pad space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="section-title">作品（{contentShell.works.length}）</h2>
+            <Button size="sm" onClick={() => navigate(`/p/${project.id}/works`)}>
+              管理作品
+            </Button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {contentShell.works.map((work) => (
+              <button
+                key={work.id}
+                type="button"
+                onClick={() => navigate(`/p/${project.id}/works/${work.id}`)}
+                className="rounded-lg border border-line bg-bg px-3 py-2 text-left transition hover:border-accent/40"
+              >
+                <span className="block truncate text-sm font-medium">{work.title}</span>
+                <span className="block text-[11px] text-muted">
+                  {work.kind} · {work.status === 'active' ? '进行中' : '已归档'} · 更新于{' '}
+                  {new Date(work.updatedAt).toLocaleDateString('zh-CN')}
+                </span>
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-muted">
+            文章 {contentShell.counts.documents} 篇 · 概念 {contentShell.counts.worldEntries} 条 · 货币 {contentShell.counts.currencies} 种 · 目录节点{' '}
+            {contentShell.counts.workNodes} 个（打开工程只加载索引摘要，正文按需读取）
+          </p>
+        </section>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <section className="card card-pad space-y-3">

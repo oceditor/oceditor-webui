@@ -11,12 +11,14 @@ export interface NavItem {
 
 export const BUILTIN_NAV: readonly NavItem[] = [
   { path: 'overview', label: '总览', icon: 'home' },
+  { path: 'works', label: '作品', icon: 'layers' },
+  { path: 'works/wrk_default_worldbook', label: '世界观', icon: 'globe' },
+  { path: 'works/wrk_default_novel', label: '正文写作', icon: 'pen' },
+  { path: 'charts', label: '五维图', icon: 'radar' },
   { path: 'characters', label: '角色', icon: 'users' },
-  { path: 'world', label: '世界观', icon: 'globe' },
   { path: 'graph', label: '关系图谱', icon: 'share' },
   { path: 'timeline', label: '时间线', icon: 'clock' },
   { path: 'maps', label: '地图', icon: 'map' },
-  { path: 'write', label: '正文写作', icon: 'pen' },
   { path: 'assets', label: '素材库', icon: 'image' },
   { path: 'versions', label: '版本历史', icon: 'history' },
   { path: 'trash', label: '回收站', icon: 'trash' },

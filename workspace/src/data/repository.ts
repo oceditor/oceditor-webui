@@ -6,6 +6,7 @@ import type {
   CommitListOptions,
   CommitRecord,
   CommitResult,
+  ContentStore,
   HistoryBranch,
   Project,
   ProjectAccess,
@@ -165,6 +166,10 @@ export interface BackupList {
   readonly members?: ProjectMembersApi
   /** 远程数据源提供审计日志查询；本地模式不提供。 */
   readonly audit?: AuditApi
+  /** 按需内容接口（作品/文章树/货币/五维图）。旧服务端可能不支持。 */
+  readonly content?: ContentStore
+  /** 旧页面懒加载：文章正文占位、结构化实体完整。 */
+  loadMetadataProject(id: string): Promise<Project>
   listProjects(): Promise<ProjectMeta[]>
   createProject(input: { name: string; description?: string }): Promise<ProjectMeta>
   renameProject(id: string, name: string, description?: string): Promise<void>

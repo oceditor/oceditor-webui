@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { createCharacter, createDocument, createWorldEntry, searchEntities, type EntityKind } from '@oceditor/core'
+import { createCharacter, createDocument, createWorldEntry, searchEntities, type EntityKind, type SearchResultItem } from '@oceditor/core'
 import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
+import { useContentStore } from '../app/contentStore'
 import { runModCommand } from '../mod/runtime'
 import { useModCommands } from '../ui/registry'
 import { Icon, Input, Modal, cn } from './ui'
@@ -31,21 +32,50 @@ export function CommandPalette({
   const modCommands = useModCommands()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
+  const [contentHits, setContentHits] = useState<SearchResultItem[]>([])
 
   useEffect(() => {
     if (open) {
       setQuery('')
       setActive(0)
+      setContentHits([])
     }
   }, [open])
 
+  useEffect(() => {
+    if (!open) return
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setContentHits([])
+      return
+    }
+    const timer = setTimeout(() => {
+      const repo = useAppStore.getState().repo
+      const pid = useContentStore.getState().projectId
+      if (!repo.content || !pid) {
+        setContentHits([])
+        return
+      }
+      void repo.content
+        .searchArticles(pid, { q: trimmed, limit: 12 })
+        .then((result) => setContentHits(result.items))
+        .catch(() => setContentHits([]))
+    }, 200)
+    return () => clearTimeout(timer)
+  }, [open, query])
+
   const kindPath: Record<EntityKind, string> = {
     character: 'characters',
-    worldEntry: 'world',
+    worldEntry: 'works/wrk_default_worldbook',
     relation: 'graph',
     event: 'timeline',
     map: 'maps',
-    document: 'write'
+    document: 'works/wrk_default_novel',
+    work: 'works',
+    workNode: 'works',
+    currency: 'works',
+    chartTemplate: 'charts',
+    chart: 'charts'
   }
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -57,6 +87,18 @@ export function CommandPalette({
         group: '跳转',
         title: '工程总览',
         run: () => navigate(`/p/${pid}/overview`)
+      },
+      {
+        id: 'cmd-works',
+        group: '跳转',
+        title: '作品',
+        run: () => navigate(`/p/${pid}/works`)
+      },
+      {
+        id: 'cmd-charts',
+        group: '跳转',
+        title: '五维图',
+        run: () => navigate(`/p/${pid}/charts`)
       },
       {
         id: 'cmd-characters',
@@ -193,7 +235,31 @@ export function CommandPalette({
       ? commands.filter((item) => item.title.toLowerCase().includes(trimmed))
       : commands.slice(0, 8)
 
-    if (!trimmed || !searchIndex) return matchedCommands
+    const contentItems: PaletteItem[] = trimmed
+      ? contentHits.map((hit) => ({
+          id: `content-${hit.kind}-${hit.id}`,
+          group: '内容',
+          title: hit.title,
+          subtitle: hit.snippet,
+          run: () => {
+            if (hit.workId && hit.nodeId) {
+              navigate(`/p/${pid}/works/${hit.workId}/${hit.nodeId}`)
+            } else if (hit.kind === 'chart' || hit.kind === 'chartTemplate') {
+              navigate(`/p/${pid}/charts`)
+            } else if (hit.kind === 'worldEntry') {
+              navigate(`/p/${pid}/works/wrk_default_worldbook?unassigned=worldEntry&focus=${hit.id}`)
+            } else if (hit.kind === 'document') {
+              navigate(`/p/${pid}/works/wrk_default_novel?unassigned=document&focus=${hit.id}`)
+            } else if (hit.kind === 'character' || hit.kind === 'relation' || hit.kind === 'event' || hit.kind === 'map') {
+              navigate(`/p/${pid}/${kindPath[hit.kind]}${hit.kind === 'character' ? `/${hit.id}` : ''}`)
+            } else {
+              navigate(`/p/${pid}/works/wrk_default_worldbook`)
+            }
+          }
+        }))
+      : []
+
+    if (!trimmed || !searchIndex) return [...contentItems, ...matchedCommands]
 
     const hits = searchEntities(searchIndex, query, { limit: 12 }).map<PaletteItem>((hit) => ({
       id: `hit-${hit.kind}-${hit.refId}`,
@@ -218,8 +284,8 @@ export function CommandPalette({
             : `/p/${pid}/${kindPath[hit.kind]}/${hit.refId}`
         )
     }))
-    return [...hits, ...matchedCommands.filter((item) => item.group !== '跳转')]
-  }, [project, query, searchIndex, theme, navigate, updateEntity, exportProject, setTheme, modCommands])
+    return [...contentItems, ...hits, ...matchedCommands.filter((item) => item.group !== '跳转')]
+  }, [project, query, searchIndex, contentHits, theme, navigate, updateEntity, exportProject, setTheme, modCommands, kindPath])
 
   useEffect(() => {
     setActive(0)

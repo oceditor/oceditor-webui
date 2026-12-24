@@ -11,6 +11,7 @@ import {
   type TimelineEvent
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { ChartBindingPanel } from '../components/ChartBindingPanel'
 import {
   Badge,
   Button,
@@ -390,10 +391,14 @@ function EventEditorModal({
   const toast = useAppStore((state) => state.toast)
   const [draft, setDraft] = useState<TimelineEvent>(event)
 
-  const refChecked = (kind: EntityKind, id: string) =>
+  const refChecked = (kind: 'character' | 'worldEntry' | 'relation' | 'event' | 'map' | 'document' | 'currency' | 'chart', id: string) =>
     draft.entityRefs.some((ref) => ref.kind === kind && ref.id === id)
 
-  const toggleRef = (kind: EntityKind, id: string, checked: boolean) => {
+  const toggleRef = (
+    kind: 'character' | 'worldEntry' | 'relation' | 'event' | 'map' | 'document' | 'currency' | 'chart',
+    id: string,
+    checked: boolean
+  ) => {
     setDraft((current) => ({
       ...current,
       entityRefs: checked
@@ -476,6 +481,8 @@ function EventEditorModal({
         <Field label="标题">
           <Input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
         </Field>
+
+        <ChartBindingPanel target={{ kind: 'event', id: event.id }} />
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Field label="纪元">

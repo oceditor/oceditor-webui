@@ -1,27 +1,25 @@
-import { Suspense, lazy, useEffect } from 'react'
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Suspense, lazy, useEffect, useState } from 'react'
+import { HashRouter, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { useAppStore } from './app/store'
+import { useContentStore } from './app/contentStore'
 import { AppShell } from './layout/AppShell'
 import { Spinner } from './components/ui'
 
 const WelcomePage = lazy(() => import('./pages/Welcome').then((module) => ({ default: module.WelcomePage })))
 const OverviewPage = lazy(() => import('./pages/Overview').then((module) => ({ default: module.OverviewPage })))
+const WorksPage = lazy(() => import('./pages/Works').then((module) => ({ default: module.WorksPage })))
+const WorkEditorPage = lazy(() => import('./pages/WorkEditor').then((module) => ({ default: module.WorkEditorPage })))
+const ChartsPage = lazy(() => import('./pages/Charts').then((module) => ({ default: module.ChartsPage })))
 const CharactersPage = lazy(() =>
   import('./pages/Characters').then((module) => ({ default: module.CharactersPage }))
 )
 const CharacterEditorPage = lazy(() =>
   import('./pages/Characters').then((module) => ({ default: module.CharacterEditorPage }))
 )
-const WorldPage = lazy(() => import('./pages/World').then((module) => ({ default: module.WorldPage })))
-const WorldEditorPage = lazy(() => import('./pages/World').then((module) => ({ default: module.WorldEditorPage })))
 const GraphPage = lazy(() => import('./pages/Graph').then((module) => ({ default: module.GraphPage })))
 const TimelinePage = lazy(() => import('./pages/Timeline').then((module) => ({ default: module.TimelinePage })))
 const MapsPage = lazy(() => import('./pages/Maps').then((module) => ({ default: module.MapsPage })))
 const MapEditorPage = lazy(() => import('./pages/Maps').then((module) => ({ default: module.MapEditorPage })))
-const WritePage = lazy(() => import('./pages/Write').then((module) => ({ default: module.WritePage })))
-const DocumentEditorPage = lazy(() =>
-  import('./pages/Write').then((module) => ({ default: module.DocumentEditorPage }))
-)
 const AssetsPage = lazy(() => import('./pages/Assets').then((module) => ({ default: module.AssetsPage })))
 const VersionsPage = lazy(() => import('./pages/Versions').then((module) => ({ default: module.VersionsPage })))
 const TrashPage = lazy(() => import('./pages/Trash').then((module) => ({ default: module.TrashPage })))
@@ -34,13 +32,46 @@ const GlobalSettingsPage = lazy(() =>
 const ModTabPage = lazy(() => import('./pages/ModTab').then((module) => ({ default: module.ModTabPage })))
 const AdminPage = lazy(() => import('./pages/Admin').then((module) => ({ default: module.AdminPage })))
 
+function LegacyRedirect({ kind, defaultWork }: { kind: 'worldEntry' | 'document'; defaultWork: string }) {
+  const { pid, id } = useParams<{ pid: string; id: string }>()
+  const [target, setTarget] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    const repo = useAppStore.getState().repo
+    const fallback = `/p/${pid}/works/${defaultWork}?unassigned=${kind}&focus=${id ?? ''}`
+    if (!repo.content) {
+      setTarget(fallback)
+      return
+    }
+    void repo.content
+      .locateArticle(pid!, kind, id!)
+      .then((located) => {
+        if (!alive) return
+        setTarget(located ? `/p/${pid}/works/${located.workId}/${located.nodeId}` : fallback)
+      })
+      .catch(() => {
+        if (alive) setTarget(fallback)
+      })
+    return () => {
+      alive = false
+    }
+  }, [pid, id, kind, defaultWork])
+  if (!target) return <Spinner label="正在定位文章…" />
+  return <Navigate to={target} replace />
+}
+
 export function WorkspaceApp() {
   const ready = useAppStore((state) => state.ready)
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       const state = useAppStore.getState()
-      if (state.saveState === 'dirty' || state.saveState === 'error' || state.pendingCount > 0) {
+      const content = useContentStore.getState()
+      const contentDirty =
+        content.activeArticle?.saveState === 'dirty' ||
+        content.activeArticle?.saveState === 'saving' ||
+        Boolean(content.conflict)
+      if (contentDirty || state.saveState === 'dirty' || state.saveState === 'error' || state.pendingCount > 0) {
         event.preventDefault()
         event.returnValue = ''
       }
@@ -67,16 +98,23 @@ export function WorkspaceApp() {
           <Route path="/p/:pid" element={<AppShell />}>
             <Route index element={<Navigate to="overview" replace />} />
             <Route path="overview" element={<OverviewPage />} />
+            <Route path="works" element={<WorksPage />} />
+            <Route path="works/:workId" element={<WorkEditorPage />} />
+            <Route path="works/:workId/:nodeId" element={<WorkEditorPage />} />
+            <Route path="charts" element={<ChartsPage />} />
             <Route path="characters" element={<CharactersPage />} />
             <Route path="characters/:id" element={<CharacterEditorPage />} />
-            <Route path="world" element={<WorldPage />} />
-            <Route path="world/:id" element={<WorldEditorPage />} />
+            <Route path="world" element={<Navigate to="works/wrk_default_worldbook" replace />} />
+            <Route
+              path="world/:id"
+              element={<LegacyRedirect kind="worldEntry" defaultWork="wrk_default_worldbook" />}
+            />
             <Route path="graph" element={<GraphPage />} />
             <Route path="timeline" element={<TimelinePage />} />
             <Route path="maps" element={<MapsPage />} />
             <Route path="maps/:mid" element={<MapEditorPage />} />
-            <Route path="write" element={<WritePage />} />
-            <Route path="write/:did" element={<DocumentEditorPage />} />
+            <Route path="write" element={<Navigate to="works/wrk_default_novel" replace />} />
+            <Route path="write/:did" element={<LegacyRedirect kind="document" defaultWork="wrk_default_novel" />} />
             <Route path="assets" element={<AssetsPage />} />
             <Route path="versions" element={<VersionsPage />} />
             <Route path="trash" element={<TrashPage />} />

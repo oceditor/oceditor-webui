@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
+import { useContentStore } from '../app/contentStore'
 import { getWorkspaceHost } from '../host'
 import { CommandPalette } from '../components/CommandPalette'
 import { DataCheckGate } from '../components/DataCheckDialog'
 import { ConflictDialog } from '../components/ConflictDialog'
+import { ArticleConflictDialog } from '../components/ArticleConflictDialog'
 import { Badge, Icon, IconButton, cn } from '../components/ui'
 import { useNavItems } from '../ui/registry'
 import { hasAnyAdminPermission } from '../data/admin'
@@ -15,37 +17,42 @@ function SaveIndicator() {
   const saveError = useAppStore((state) => state.saveError)
   const flush = useAppStore((state) => state.flush)
   const lastSavedAt = useAppStore((state) => state.lastSavedAt)
+  const contentArticle = useContentStore((state) => state.activeArticle)
+  const commitActive = useContentStore((state) => state.commitActive)
 
+  const contentState = contentArticle?.saveState
+  const effective = contentState && contentState !== 'saved' ? contentState : saveState
   const label =
-    saveState === 'saving'
+    effective === 'saving'
       ? '保存中…'
-      : saveState === 'dirty'
-        ? '有未保存修改'
-        : saveState === 'error'
+      : effective === 'dirty'
+        ? contentArticle ? '文章有未保存修改' : '有未保存修改'
+        : effective === 'error'
           ? '保存失败'
           : lastSavedAt
             ? `已存本机 ${new Date(lastSavedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
             : '已存本机'
 
   const tone =
-    saveState === 'error' ? 'danger' : saveState === 'dirty' || saveState === 'saving' ? 'warning' : 'success'
+    effective === 'error' ? 'danger' : effective === 'dirty' || effective === 'saving' ? 'warning' : 'success'
 
   return (
     <button
       type="button"
       onClick={() => {
-        if (saveState === 'dirty' || saveState === 'error') void flush()
+        if (contentArticle && (contentState === 'dirty' || contentState === 'error')) void commitActive()
+        else if (saveState === 'dirty' || saveState === 'error') void flush()
       }}
-      title={saveError ?? '点击立即保存到本机（Ctrl/⌘ + S）'}
+      title={contentArticle?.error ?? saveError ?? '点击立即保存到本机（Ctrl/⌘ + S）'}
       className="hidden items-center gap-1 sm:flex"
     >
       <Badge tone={tone}>
         <span
           className={cn(
             'mr-1 inline-block h-1.5 w-1.5 rounded-full',
-            saveState === 'error'
+            effective === 'error'
               ? 'bg-danger'
-              : saveState === 'saved' || saveState === 'idle'
+              : effective === 'saved' || effective === 'idle'
                 ? 'bg-success'
                 : 'bg-warning'
           )}
@@ -200,6 +207,14 @@ export function AppShell() {
   }, [pid, project?.id, projectLoading, openProject, navigate])
 
   useEffect(() => {
+    if (!pid) return
+    const content = useContentStore.getState()
+    if (content.projectId !== pid || !content.shell) {
+      void content.openProject(pid)
+    }
+  }, [pid])
+
+  useEffect(() => {
     setSidebarOpen(false)
   }, [location.pathname, setSidebarOpen])
 
@@ -213,7 +228,11 @@ export function AppShell() {
       if (meta && event.key.toLowerCase() === 's') {
         event.preventDefault()
         if (event.shiftKey) void useAppStore.getState().push('manual-push')
-        else void flush()
+        else {
+          const contentState = useContentStore.getState()
+          if (contentState.activeArticle) void contentState.commitActive()
+          else void flush()
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -255,16 +274,23 @@ export function AppShell() {
 
         <nav className="flex-1 space-y-0.5 overflow-auto p-2">
           {currentProjectId ? (
-            navItems.map((item) => (
-              <NavLink
-                key={item.path}
-                to={`/p/${currentProjectId}/${item.path}`}
-                className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
-              >
-                <Icon name={item.icon} />
-                {item.label}
-              </NavLink>
-            ))
+            navItems.map((item) => {
+              const base = `/p/${currentProjectId}/${item.path}`
+              const isActive =
+                item.path === 'works'
+                  ? location.pathname === base || location.pathname === `${base}/`
+                  : location.pathname === base || location.pathname.startsWith(`${base}/`)
+              return (
+                <NavLink
+                  key={item.path}
+                  to={base}
+                  className={cn('nav-item', isActive && 'nav-item-active')}
+                >
+                  <Icon name={item.icon} />
+                  {item.label}
+                </NavLink>
+              )
+            })
           ) : (
             <p className="px-3 py-6 text-xs leading-relaxed text-muted">打开一个工程后，这里会显示工作区导航。</p>
           )}
@@ -347,6 +373,7 @@ export function AppShell() {
       ) : null}
       <DataCheckGate />
       <ConflictDialog />
+      <ArticleConflictDialog />
 
       <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-80 flex-col gap-2">
         {toasts.map((toast) => (

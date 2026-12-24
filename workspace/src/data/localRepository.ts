@@ -26,6 +26,7 @@ export function createLocalRepository(): Repository {
   const repository: Repository = {
     mode: 'local',
     label: '本机 IndexedDB',
+    content: store,
 
     listProjects: () => store.listProjects(),
     createProject: (input) => store.createProject(input),
@@ -49,6 +50,7 @@ export function createLocalRepository(): Repository {
     },
 
     loadProject: (id) => store.loadProject(id),
+    loadMetadataProject: (id) => store.loadMetadataProject(id),
     commit: (projectId, batch) => store.commit(projectId, batch),
 
     async updateSettings(projectId: string, settings: Partial<Settings>, baseRevision?: number) {

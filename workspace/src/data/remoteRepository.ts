@@ -1,4 +1,6 @@
 import {
+  buildMetadataProject,
+  ContentRevisionConflictError,
   fromOce,
   migrateProject,
   RevisionConflictError,
@@ -6,15 +8,30 @@ import {
   type AssetMeta,
   type BranchInput,
   type BranchPatch,
+  type ChartEntry,
+  type ChartTemplate,
   type CommitBatch,
   type CommitRecord,
   type CommitResult,
+  type ContentArticleKind,
+  type ContentCommitBatch,
+  type ContentCommitResult,
+  type ContentDraft,
+  type ContentListResult,
+  type ContentNodeSummary,
+  type ContentQuery,
+  type ContentSearchQuery,
+  type ContentSearchResult,
+  type ContentStore,
+  type Currency,
+  type DocumentDoc,
   type HistoryBranch,
   type Project,
   type ProjectMeta,
   type SearchCacheRecord,
   type Settings,
-  type SnapshotMeta
+  type SnapshotMeta,
+  type WorldEntry
 } from '@oceditor/core'
 import {
   RepositoryError,
@@ -203,12 +220,138 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
       )
   }
 
+  const wrapContentError = (error: unknown): never => {
+    if (error instanceof RepositoryError) {
+      const message = error.message || ''
+      if (
+        error.code === 'unknown_op' ||
+        error.code === 'unknownOp' ||
+        message.includes('未实现的操作') ||
+        message.includes('unknown_op')
+      ) {
+        throw new RepositoryError('该服务器不支持按需内容接口', 'content_unsupported')
+      }
+    }
+    throw error
+  }
+
+  const content: ContentStore = {
+    async loadShell(projectId) {
+      try {
+        return await client.call('content.shell', { id: projectId })
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async listArticles(projectId, query: ContentQuery) {
+      try {
+        return await client.call<ContentListResult>('content.list', { id: projectId, query })
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async readArticle(projectId, kind: ContentArticleKind, id: string) {
+      try {
+        return await client.call<DocumentDoc | WorldEntry | Currency | ChartEntry>('content.get', {
+          id: projectId,
+          kind,
+          targetId: id
+        })
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async locateArticle(projectId, kind, id) {
+      try {
+        const result = await client.call<{ workId: string; nodeId: string } | null>('content.locate', {
+          id: projectId,
+          kind,
+          targetId: id
+        })
+        return result ?? null
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async commitContent(projectId, batch: ContentCommitBatch) {
+      try {
+        return await client.call<ContentCommitResult>('content.commit', { id: projectId, batch })
+      } catch (error) {
+        if (error instanceof RepositoryError && error.code === 'revision_conflict') {
+          const details = (error.details ?? {}) as {
+            kind?: string
+            id?: string
+            expected?: number
+            actual?: number
+          }
+          if (details.kind && details.id) {
+            throw new ContentRevisionConflictError(
+              details.kind,
+              details.id,
+              details.expected ?? -1,
+              details.actual ?? -1
+            )
+          }
+        }
+        return wrapContentError(error)
+      }
+    },
+    async searchArticles(projectId, query: ContentSearchQuery) {
+      try {
+        return await client.call<ContentSearchResult>('content.search', { id: projectId, query })
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async backlinks(projectId, target) {
+      try {
+        return await client.call<ContentNodeSummary[]>('content.backlinks', { id: projectId, target })
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async listChartTemplates(projectId) {
+      try {
+        return await client.call<ChartTemplate[]>('content.chartTemplates', { id: projectId })
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async listCharts(projectId, query) {
+      try {
+        return await client.call<ChartEntry[]>('content.charts', {
+          id: projectId,
+          query: query ?? {}
+        })
+      } catch (error) {
+        return wrapContentError(error)
+      }
+    },
+    async saveArticleDraft(projectId, draft: ContentDraft) {
+      const { ContentDraftStore } = await import('@oceditor/core/browser')
+      await new ContentDraftStore().put(draft)
+    },
+    async readArticleDraft(projectId, kind, id) {
+      const { ContentDraftStore } = await import('@oceditor/core/browser')
+      return new ContentDraftStore().get(projectId, kind, id)
+    },
+    async deleteArticleDraft(projectId, kind, id) {
+      const { ContentDraftStore } = await import('@oceditor/core/browser')
+      await new ContentDraftStore().delete(projectId, kind, id)
+    },
+    async deleteProjectDrafts(projectId) {
+      const { ContentDraftStore } = await import('@oceditor/core/browser')
+      await new ContentDraftStore().deleteProject(projectId)
+    }
+  }
+
   const repository: Repository = {
     mode: 'remote',
     label: `${target.host}:${target.port}`,
     admin,
     members,
     audit,
+    content,
 
     async listProjects() {
       return client.call<ProjectMeta[]>('projects.list', {})
@@ -250,6 +393,16 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
 
     loadProject: (id) => client.call<Project>('projects.get', { id }),
+
+    async loadMetadataProject(id) {
+      try {
+        return await client.call<Project>('projects.get', { id, contentMode: 'metadata' })
+      } catch (error) {
+        // 旧服务端不支持 contentMode 参数时回退全量后本地裁剪
+        const full = await client.call<Project>('projects.get', { id })
+        return buildMetadataProject(migrateProject(full) as Project)
+      }
+    },
 
     async commit(projectId: string, batch: CommitBatch): Promise<CommitResult> {
       try {

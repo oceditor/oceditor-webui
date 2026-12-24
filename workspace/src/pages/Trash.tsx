@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   kindLabel,
   listTrashed,
   purgeCandidates,
   retentionDaysOf,
+  type ContentNodeSummary,
   type EntityKind,
   type TrashItem
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { useContentStore } from '../app/contentStore'
 import { Badge, Button, Checkbox, EmptyState, Icon, PageHeader, Toolbar } from '../components/ui'
 import { formatRelative } from '../lib/format'
 
@@ -26,7 +28,31 @@ export function TrashPage() {
   const purgeEntity = useAppStore((state) => state.purgeEntity)
   const emptyTrash = useAppStore((state) => state.emptyTrash)
   const toast = useAppStore((state) => state.toast)
+  const repo = useAppStore((state) => state.repo)
+  const contentProjectId = useContentStore((state) => state.projectId)
+  const restoreNode = useContentStore((state) => state.restoreNode)
+  const purgeNode = useContentStore((state) => state.purgeNode)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [contentTrash, setContentTrash] = useState<ContentNodeSummary[]>([])
+
+  const loadContentTrash = useCallback(async () => {
+    if (!contentProjectId || !repo.content) return
+    try {
+      const result = await repo.content.listArticles(contentProjectId, {
+        mode: 'list',
+        sort: 'updatedAt',
+        limit: 500,
+        includeDeleted: true
+      })
+      setContentTrash(result.items.filter((item) => Boolean(item.deletedAt) && Boolean(item.nodeId)))
+    } catch {
+      setContentTrash([])
+    }
+  }, [contentProjectId, repo])
+
+  useEffect(() => {
+    void loadContentTrash()
+  }, [loadContentTrash])
 
   const items = useMemo(() => (project ? listTrashed(project) : []), [project])
 
@@ -111,9 +137,56 @@ export function TrashPage() {
         }
       />
 
-      {items.length === 0 ? (
-        <EmptyState title="回收站是空的" description="删除的角色、条目、文档等会在这里保留一段时间。" />
-      ) : (
+      {contentTrash.length > 0 ? (
+        <section className="card mb-5 overflow-hidden">
+          <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
+            <h2 className="text-sm font-semibold text-ink">作品内容（作品 / 文章树 / 货币 / 五维图）</h2>
+            <Badge tone="neutral">{contentTrash.length}</Badge>
+          </header>
+          <ul className="divide-y divide-line">
+            {contentTrash.map((item) => (
+              <li key={item.nodeId} className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">{item.title}</p>
+                  <p className="text-[11px] text-muted">
+                    {item.nodeType === 'folder' ? '目录' : item.targetKind} · 删除于{' '}
+                    {item.deletedAt ? formatRelative(item.deletedAt) : ''}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    void restoreNode(item).then(async () => {
+                      toast(`已恢复「${item.title}」`, 'success')
+                      await loadContentTrash()
+                    })
+                  }}
+                >
+                  恢复
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    if (!window.confirm(`确认彻底删除「${item.title}」？此操作不可撤销。`)) return
+                    void purgeNode(item).then(async () => {
+                      toast(`已彻底删除「${item.title}」`, 'info')
+                      await loadContentTrash()
+                    })
+                  }}
+                >
+                  彻底删除
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {items.length === 0 && contentTrash.length === 0 ? (
+        <EmptyState title="回收站是空的" description="删除的角色、条目、文档、目录与文章会在这里保留一段时间。" />
+      ) : items.length === 0 ? null : (
         <>
           <Toolbar>
             <Checkbox

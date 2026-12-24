@@ -56,7 +56,12 @@ const REF_KIND_LABEL: Record<EntityKind, string> = {
   relation: '关系',
   event: '事件',
   map: '地图',
-  document: '章节'
+  document: '章节',
+  work: '作品',
+  workNode: '目录节点',
+  currency: '货币',
+  chartTemplate: '五维图模板',
+  chart: '五维图'
 }
 
 function errorText(error: unknown): string {

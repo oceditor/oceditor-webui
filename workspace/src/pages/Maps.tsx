@@ -15,6 +15,7 @@ import {
   type Terrain
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { ChartBindingPanel } from '../components/ChartBindingPanel'
 import { useAssetUrl } from '../lib/hooks'
 import { useSelection } from '../lib/useSelection'
 import { BatchBar } from '../components/BatchBar'
@@ -431,6 +432,10 @@ function MapEditorView({ project, map, pid }: { project: Project; map: MapDoc; p
           </>
         }
       />
+
+      <div className="mb-4">
+        <ChartBindingPanel target={{ kind: 'map', id: map.id }} />
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div>

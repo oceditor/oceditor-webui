@@ -14,6 +14,7 @@ import { FieldControl, TextListInput } from '../components/FieldControl'
 import { BatchBar } from '../components/BatchBar'
 import { useAppStore } from '../app/store'
 import { RichTextEditor } from '../components/RichTextEditor'
+import { ChartBindingPanel } from '../components/ChartBindingPanel'
 import {
   Badge,
   Button,
@@ -507,6 +508,10 @@ export function CharacterEditorPage() {
               placeholder="外貌、性格、背景、能力…支持 [[条目]] 与 @角色 建立双链"
               onChange={(bio, bioText) => patch({ bio, bioText })}
             />
+          </section>
+
+          <section id="section-charts">
+            <ChartBindingPanel target={{ kind: 'character', id: character.id }} />
           </section>
 
           <section id="section-gallery" className="card card-pad space-y-3">

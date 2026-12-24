@@ -15,6 +15,11 @@ const KIND_LABELS: Record<ChangeKind, string> = {
   event: '事件',
   map: '地图',
   document: '文档',
+  work: '作品',
+  workNode: '目录节点',
+  currency: '货币',
+  chartTemplate: '五维图模板',
+  chart: '五维图',
   settings: '工程设置',
   meta: '工程信息'
 }
