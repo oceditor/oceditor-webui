@@ -15,6 +15,9 @@ import { formatRelative } from '../lib/format'
 
 const KIND_ORDER: EntityKind[] = ['character', 'worldEntry', 'relation', 'event', 'map', 'document']
 
+/** 这些类型由按需内容接口（上面的“作品内容”区）统一管理，旧的全量列表不再重复展示。 */
+const CONTENT_MANAGED_KINDS: EntityKind[] = ['work', 'workNode', 'currency', 'chartTemplate', 'chart']
+
 function remainingDays(item: TrashItem, retentionDays: number): number {
   const deleted = Date.parse(item.deletedAt)
   if (!Number.isFinite(deleted)) return retentionDays
@@ -54,7 +57,14 @@ export function TrashPage() {
     void loadContentTrash()
   }, [loadContentTrash])
 
-  const items = useMemo(() => (project ? listTrashed(project) : []), [project])
+  const items = useMemo(() => {
+    if (!project) return []
+    const contentKeys = new Set(contentTrash.map((item) => `${item.targetKind}:${item.targetId}`))
+    return listTrashed(project).filter(
+      (item) =>
+        !CONTENT_MANAGED_KINDS.includes(item.kind) && !contentKeys.has(`${item.kind}:${item.id}`)
+    )
+  }, [project, contentTrash])
 
   if (!project) {
     return <EmptyState title="尚未打开工程" description="请从欢迎页选择一个工程。" />
