@@ -15,6 +15,9 @@ import { Button, Field, Input, Select, Textarea } from './ui'
 import { TextListInput } from './FieldControl'
 import { ChartBindingPanel } from './ChartBindingPanel'
 
+/** 锚定物常用单位（仅作输入建议，仍可自由填写）。 */
+const ANCHOR_UNITS = ['克', '千克', '两', '斤', '吨', '盎司', '磅', '个', '件', '枚', '只', '箱', '升', '毫升', '米']
+
 function anchorId(): string {
   return `anc_${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`
 }
@@ -233,8 +236,9 @@ export function CurrencyEditor({
                       onChange={(event) => updateAnchor(anchor.id, { name: event.target.value })}
                     />
                     <Input
-                      className="h-8 w-20 text-xs"
-                      placeholder="单位（斤）"
+                      list="anchor-units"
+                      className="h-8 w-28 text-xs"
+                      placeholder="单位（克/斤/个…）"
                       value={anchor.unit ?? ''}
                       onChange={(event) => updateAnchor(anchor.id, { unit: event.target.value })}
                     />
@@ -335,6 +339,11 @@ export function CurrencyEditor({
         <datalist id="real-currency-codes">
           {REAL_CURRENCY_CODES.map((code) => (
             <option key={code} value={code} />
+          ))}
+        </datalist>
+        <datalist id="anchor-units">
+          {ANCHOR_UNITS.map((unit) => (
+            <option key={unit} value={unit} />
           ))}
         </datalist>
       </section>
