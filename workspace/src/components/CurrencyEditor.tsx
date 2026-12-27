@@ -12,6 +12,7 @@ import {
 } from '@oceditor/core'
 import { useContentStore } from '../app/contentStore'
 import { Button, Field, Input, Select, Textarea } from './ui'
+import { TextListInput } from './FieldControl'
 import { ChartBindingPanel } from './ChartBindingPanel'
 
 function anchorId(): string {
@@ -143,18 +144,8 @@ export function CurrencyEditor({
       <Field label="简介">
         <Textarea rows={2} value={currency.description} onChange={(event) => onChange({ description: event.target.value })} />
       </Field>
-      <Field label="标签（逗号分隔）">
-        <Input
-          value={(currency.tags ?? []).join(', ')}
-          onChange={(event) =>
-            onChange({
-              tags: event.target.value
-                .split(',')
-                .map((item) => item.trim())
-                .filter(Boolean)
-            })
-          }
-        />
+      <Field label="标签" hint="用顿号、逗号或空格分隔">
+        <TextListInput value={currency.tags ?? []} onChange={(tags) => onChange({ tags })} />
       </Field>
 
       <section className="space-y-2 rounded-lg border border-line p-3">

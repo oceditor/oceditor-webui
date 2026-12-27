@@ -2,6 +2,7 @@ import type { WorldEntry } from '@oceditor/core'
 import { useContentStore, type ActiveArticleState } from '../app/contentStore'
 import { RichTextEditor } from './RichTextEditor'
 import { Field, Input, Select, Textarea } from './ui'
+import { TextListInput } from './FieldControl'
 import { ChartBindingPanel } from './ChartBindingPanel'
 
 export function WorldEntryEditor({ article }: { article: ActiveArticleState }) {
@@ -34,31 +35,11 @@ export function WorldEntryEditor({ article }: { article: ActiveArticleState }) {
             <option value="archived">归档</option>
           </Select>
         </Field>
-        <Field label="别名（逗号分隔）">
-          <Input
-            value={(entry.aliases ?? []).join(', ')}
-            onChange={(event) =>
-              updateArticle({
-                aliases: event.target.value
-                  .split(',')
-                  .map((item) => item.trim())
-                  .filter(Boolean)
-              })
-            }
-          />
+        <Field label="别名" hint="用顿号、逗号或空格分隔">
+          <TextListInput value={entry.aliases ?? []} onChange={(aliases) => updateArticle({ aliases })} />
         </Field>
-        <Field label="标签（逗号分隔）">
-          <Input
-            value={(entry.tags ?? []).join(', ')}
-            onChange={(event) =>
-              updateArticle({
-                tags: event.target.value
-                  .split(',')
-                  .map((item) => item.trim())
-                  .filter(Boolean)
-              })
-            }
-          />
+        <Field label="标签" hint="用顿号、逗号或空格分隔">
+          <TextListInput value={entry.tags ?? []} onChange={(tags) => updateArticle({ tags })} />
         </Field>
       </div>
       <Field label="摘要">

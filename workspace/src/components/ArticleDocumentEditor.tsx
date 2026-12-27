@@ -2,6 +2,7 @@ import type { DocumentDoc } from '@oceditor/core'
 import { useContentStore, type ActiveArticleState } from '../app/contentStore'
 import { RichTextEditor } from './RichTextEditor'
 import { Field, Input, Select, Textarea } from './ui'
+import { TextListInput } from './FieldControl'
 import { ChartBindingPanel } from './ChartBindingPanel'
 
 export function ArticleDocumentEditor({ article }: { article: ActiveArticleState }) {
@@ -27,18 +28,8 @@ export function ArticleDocumentEditor({ article }: { article: ActiveArticleState
             <option value="final">定稿</option>
           </Select>
         </Field>
-        <Field label="标签（逗号分隔）">
-          <Input
-            value={(doc.tags ?? []).join(', ')}
-            onChange={(event) =>
-              updateArticle({
-                tags: event.target.value
-                  .split(',')
-                  .map((item) => item.trim())
-                  .filter(Boolean)
-              })
-            }
-          />
+        <Field label="标签" hint="用顿号、逗号或空格分隔">
+          <TextListInput value={doc.tags ?? []} onChange={(tags) => updateArticle({ tags })} />
         </Field>
         <Field label="字数">
           <Input value={String(doc.wordCount ?? 0)} readOnly />

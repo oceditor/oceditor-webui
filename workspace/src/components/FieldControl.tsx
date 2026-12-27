@@ -74,13 +74,7 @@ export function FieldControl({
   if (def.type === 'multiSelect' || def.type === 'tags') {
     const selected = Array.isArray(value) ? value : []
     if ((def.options ?? []).length === 0) {
-      return (
-        <Input
-          value={selected.join('、')}
-          placeholder="用顿号或逗号分隔"
-          onChange={(event) => onChange(parseTags(event.target.value))}
-        />
-      )
+      return <TextListInput value={selected} onChange={onChange} placeholder="用顿号、逗号或空格分隔" />
     }
     return (
       <div className="flex flex-wrap gap-1.5">
