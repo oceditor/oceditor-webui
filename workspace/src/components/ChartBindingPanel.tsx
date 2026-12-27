@@ -15,10 +15,13 @@ function bindingKey(target: ChartTarget): string {
   return `${target.kind}:${target.id}`
 }
 
+/** 空绑定列表的稳定引用：选择器里不能每次返回新的 `[]`，否则 useSyncExternalStore 会陷入无限重渲染。 */
+const EMPTY_BINDINGS: ChartEntry[] = []
+
 /** 五维图模板绑定面板：复用在角色、世界观条目、货币、事件、地图、文档等实体编辑区。 */
 export function ChartBindingPanel({ target, title = '五维图绑定' }: { target: ChartTarget; title?: string }) {
   const templates = useContentStore((state) => state.chartTemplates)
-  const bindings = useContentStore((state) => state.chartBindings[bindingKey(target)] ?? [])
+  const bindings = useContentStore((state) => state.chartBindings[bindingKey(target)] ?? EMPTY_BINDINGS)
   const loadChartTemplates = useContentStore((state) => state.loadChartTemplates)
   const loadChartsForTarget = useContentStore((state) => state.loadChartsForTarget)
   const bindTemplate = useContentStore((state) => state.bindTemplate)
