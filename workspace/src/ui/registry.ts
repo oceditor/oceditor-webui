@@ -22,6 +22,7 @@ export const BUILTIN_NAV: readonly NavItem[] = [
   { path: 'assets', label: '素材库', icon: 'image' },
   { path: 'versions', label: '版本历史', icon: 'history' },
   { path: 'trash', label: '回收站', icon: 'trash' },
+  { path: 'problems', label: '未解决的问题', icon: 'alert' },
   { path: 'settings', label: '工程设置', icon: 'settings' }
 ]
 

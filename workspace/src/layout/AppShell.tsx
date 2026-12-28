@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
 import { useContentStore } from '../app/contentStore'
@@ -8,6 +8,7 @@ import { DataCheckGate } from '../components/DataCheckDialog'
 import { ConflictDialog } from '../components/ConflictDialog'
 import { ArticleConflictDialog } from '../components/ArticleConflictDialog'
 import { Badge, Icon, IconButton, cn } from '../components/ui'
+import { useProblemsStore, visibleProblems } from '../app/problemsStore'
 import { useNavItems } from '../ui/registry'
 import { hasAnyAdminPermission } from '../data/admin'
 import { ProjectMembersDialog } from '../components/ProjectMembersDialog'
@@ -240,6 +241,12 @@ export function AppShell() {
   }, [flush])
 
   const currentProjectId = project?.id ?? pid
+  const problemItems = useProblemsStore((state) => state.items)
+  const ignoredProblems = useProblemsStore((state) => state.ignored)
+  const problemCount = useMemo(
+    () => visibleProblems(problemItems, currentProjectId).filter((item) => !ignoredProblems[item.id]).length,
+    [problemItems, ignoredProblems, currentProjectId]
+  )
 
   return (
     <div className="flex min-h-screen bg-bg text-ink">
@@ -288,6 +295,9 @@ export function AppShell() {
                 >
                   <Icon name={item.icon} />
                   {item.label}
+                  {item.path === 'problems' && problemCount > 0 ? (
+                    <Badge tone="warning">{problemCount}</Badge>
+                  ) : null}
                 </NavLink>
               )
             })

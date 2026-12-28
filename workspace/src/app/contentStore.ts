@@ -46,6 +46,7 @@ import type { Repository } from '../data/repository'
 import { useAppStore } from './store'
 import type { MergeSide } from './conflictMerge'
 import { formatErrorToast } from '../lib/errorText'
+import { publishArticleConflict, publishDraftRecovery } from './problemPublishers'
 import { showVersionMismatch } from './versionMismatchStore'
 import { CAPABILITY_CONTENT } from '../lib/capabilityError'
 
@@ -128,6 +129,8 @@ interface ContentStoreState {
   expanded: Record<string, boolean>
   activeArticle: ActiveArticleState | null
   conflict: ArticleConflictState | null
+  /** 最近一次文章冲突；关闭弹窗后保留，供「未解决的问题」重新打开。 */
+  lastConflict: ArticleConflictState | null
   currencies: Currency[]
   chartTemplates: ChartTemplate[]
   chartBindings: Record<string, ChartEntry[]>
@@ -152,6 +155,10 @@ interface ContentStoreState {
   saveLocalAsNewArticle(): Promise<void>
   /** 按逐字段选择合成文章合并结果并提交。 */
   resolveArticleConflict(choices: Record<string, MergeSide>): Promise<void>
+  /** 重新打开已稍后处理的文章冲突向导。 */
+  showArticleConflict(): void
+  /** 采用基于旧版本的本机草稿继续编辑。 */
+  acceptRecoveredDraft(): void
   dismissConflict(): void
   createArticle(workId: string, targetKind: WorkTargetKind, parentId?: string | null, title?: string): Promise<void>
   createFolder(workId: string, parentId?: string | null, title?: string): Promise<void>
@@ -421,6 +428,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
     expanded: {},
     activeArticle: null,
     conflict: null,
+    lastConflict: null,
     currencies: [],
     chartTemplates: [],
     chartBindings: {},
@@ -693,6 +701,8 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
           activeNodeId: nodeId ?? get().activeNodeId,
           conflict: null
         })
+        const opened = get().activeArticle
+        publishDraftRecovery(projectId, opened && opened.needsRecovery ? { ...opened } : null)
         void get().loadChartTemplates().then(() =>
           get().loadChartsForTarget({ kind, id } as ChartTarget).catch(() => undefined)
         )
@@ -705,8 +715,13 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
     closeArticle() {
       clearTimers()
       const active = get().activeArticle
+      const projectId = get().projectId
       if (active && active.saveState === 'dirty') void get().saveDraftNow()
-      set({ activeArticle: null, conflict: null })
+      set({ activeArticle: null, conflict: null, lastConflict: null })
+      if (projectId) {
+        publishArticleConflict(projectId, null)
+        publishDraftRecovery(projectId, null)
+      }
     },
 
     updateArticle(fields) {
@@ -836,23 +851,26 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
               // ignore
             }
           }
+          const conflictState: ArticleConflictState = {
+            kind: active.kind,
+            id: active.id,
+            ...(active.nodeId ? { nodeId: active.nodeId } : {}),
+            localFields: { ...latest.dirtyFields },
+            baseRevision: active.baseRevision,
+            message: error.message,
+            ...(remoteSummary ? { remoteSummary } : {}),
+            ...(remoteEntity ? { remoteEntity } : {})
+          }
           set({
             activeArticle: {
               ...latest,
               saveState: 'error',
               error: '该文章已在别处更新，请选择处理方式（本地草稿已保留）'
             },
-            conflict: {
-              kind: active.kind,
-              id: active.id,
-              ...(active.nodeId ? { nodeId: active.nodeId } : {}),
-              localFields: { ...latest.dirtyFields },
-              baseRevision: active.baseRevision,
-              message: error.message,
-              ...(remoteSummary ? { remoteSummary } : {}),
-              ...(remoteEntity ? { remoteEntity } : {})
-            }
+            conflict: conflictState,
+            lastConflict: conflictState
           })
+          publishArticleConflict(projectId, conflictState)
           await get().saveDraftNow()
         } else {
           set({
@@ -876,8 +894,11 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
           error: undefined,
           needsRecovery: false
         },
-        conflict: null
+        conflict: null,
+        lastConflict: null
       })
+      publishArticleConflict(projectId, null)
+      publishDraftRecovery(projectId, null)
     },
 
     async loadRemoteForConflict(kind, id) {
@@ -913,8 +934,11 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
               needsRecovery: false
             }
           : null,
-        conflict: null
+        conflict: null,
+        lastConflict: null
       })
+      publishArticleConflict(projectIdSafe, null)
+      publishDraftRecovery(projectIdSafe, null)
     },
 
     async saveLocalAsNewArticle() {
@@ -924,7 +948,8 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       if (!conflict || !c || !projectId) return
       const activeWorkId = get().activeWorkId
       if (!activeWorkId) {
-        set({ conflict: null })
+        set({ conflict: null, lastConflict: null })
+        publishArticleConflict(projectId, null)
         return
       }
       const shell = get().shell
@@ -960,7 +985,8 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       const allowed = work && WORK_KIND_DEFS[work.kind].allowedTargetKinds.includes(targetKind)
       const usedTargetKind: WorkTargetKind | undefined = allowed ? targetKind : undefined
       if (!usedTargetKind) {
-        set({ conflict: null })
+        set({ conflict: null, lastConflict: null })
+        publishArticleConflict(projectId, null)
         return
       }
       await patchState({
@@ -977,7 +1003,9 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       if (latest && latest.id === conflict.id) {
         set({ activeArticle: { ...latest, dirtyFields: {}, saveState: 'saved', error: undefined } })
       }
-      set({ conflict: null })
+      set({ conflict: null, lastConflict: null })
+      publishArticleConflict(projectId, null)
+      publishDraftRecovery(projectId, null)
       await get().loadChildren(activeWorkId, parentId ?? null, { force: true })
       await get().openArticle(targetKind, article.id, node.id)
     },
@@ -1033,8 +1061,11 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
                   needsRecovery: false
                 }
               : latest,
-          conflict: null
+          conflict: null,
+          lastConflict: null
         })
+        publishArticleConflict(projectId, null)
+        publishDraftRecovery(projectId, null)
         useAppStore.getState().toast('已采用远端的版本', 'info')
         return
       }
@@ -1067,26 +1098,32 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
                   needsRecovery: false
                 }
               : latest,
-          conflict: null
+          conflict: null,
+          lastConflict: null
         })
+        publishArticleConflict(projectId, null)
+        publishDraftRecovery(projectId, null)
         useAppStore.getState().toast('已按你的选择合并文章修改', 'success')
       } catch (error) {
         if (error instanceof ContentRevisionConflictError) {
           try {
             const latestRemote = await c.readArticle(projectId, conflict.kind, conflict.id)
             const latest = get().activeArticle
+            const refreshed: ArticleConflictState = {
+              ...conflict,
+              remoteEntity: latestRemote,
+              baseRevision: latestRemote.revision,
+              message: '远端再次更新，请重新选择保留的内容'
+            }
             set({
-              conflict: {
-                ...conflict,
-                remoteEntity: latestRemote,
-                baseRevision: latestRemote.revision,
-                message: '远端再次更新，请重新选择保留的内容'
-              },
+              conflict: refreshed,
+              lastConflict: refreshed,
               activeArticle:
                 latest && latest.id === conflict.id
                   ? { ...latest, saveState: 'error', error: '远端再次更新，请重新选择保留的内容' }
                   : latest
             })
+            publishArticleConflict(projectId, refreshed)
             useAppStore.getState().toast('远端再次更新，请重新确认要保留的内容', 'error')
             return
           } catch {
@@ -1102,8 +1139,25 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       }
     },
 
+    showArticleConflict() {
+      const last = get().lastConflict
+      if (!last) return
+      set({ conflict: last })
+    },
+
+    acceptRecoveredDraft() {
+      const active = get().activeArticle
+      const projectId = get().projectId
+      if (!active || !active.needsRecovery) return
+      set({
+        activeArticle: { ...active, needsRecovery: false, saveState: 'dirty', error: undefined }
+      })
+      if (projectId) publishDraftRecovery(projectId, null)
+    },
+
     dismissConflict() {
-      set({ conflict: null })
+      const current = get().conflict ?? get().lastConflict
+      set({ conflict: null, ...(current ? { lastConflict: current } : {}) })
     },
 
     async createArticle(workId, targetKind, parentId, title) {

@@ -30,6 +30,7 @@ const ProjectSettingsPage = lazy(() =>
 const GlobalSettingsPage = lazy(() =>
   import('./pages/GlobalSettings').then((module) => ({ default: module.GlobalSettingsPage }))
 )
+const ProblemsPage = lazy(() => import('./pages/Problems').then((module) => ({ default: module.ProblemsPage })))
 const ModTabPage = lazy(() => import('./pages/ModTab').then((module) => ({ default: module.ModTabPage })))
 const AdminPage = lazy(() => import('./pages/Admin').then((module) => ({ default: module.AdminPage })))
 
@@ -119,6 +120,7 @@ export function WorkspaceApp() {
             <Route path="assets" element={<AssetsPage />} />
             <Route path="versions" element={<VersionsPage />} />
             <Route path="trash" element={<TrashPage />} />
+            <Route path="problems" element={<ProblemsPage />} />
             <Route path="settings" element={<ProjectSettingsPage />} />
             <Route path="mod/:modId/:tabId" element={<ModTabPage />} />
           </Route>

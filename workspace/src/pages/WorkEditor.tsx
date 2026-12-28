@@ -340,14 +340,7 @@ export function WorkEditorPage() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => {
-                        // 保留草稿并继续编辑
-                        useContentStore.setState((state) =>
-                          state.activeArticle
-                            ? { activeArticle: { ...state.activeArticle, needsRecovery: false, saveState: 'dirty' } }
-                            : {}
-                        )
-                      }}
+                      onClick={() => useContentStore.getState().acceptRecoveredDraft()}
                     >
                       恢复草稿
                     </Button>

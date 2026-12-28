@@ -384,6 +384,12 @@ const ICON_PATHS: Record<string, ReactNode> = {
     </>
   ),
   list: <path d="M4 6h16M4 12h16M4 18h16" />,
+  alert: (
+    <>
+      <path d="M12 3 2.5 20h19L12 3Z" />
+      <path d="M12 9v5M12 17v.5" />
+    </>
+  ),
   lock: (
     <>
       <rect x="4" y="10" width="16" height="10" rx="2" />
