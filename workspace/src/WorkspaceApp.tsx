@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useParams } from 'react-router-dom
 import { useAppStore } from './app/store'
 import { useContentStore } from './app/contentStore'
 import { AppShell } from './layout/AppShell'
+import { VersionMismatchDialog } from './components/VersionMismatchDialog'
 import { Spinner } from './components/ui'
 
 const WelcomePage = lazy(() => import('./pages/Welcome').then((module) => ({ default: module.WelcomePage })))
@@ -123,6 +124,7 @@ export function WorkspaceApp() {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        <VersionMismatchDialog />
       </Suspense>
     </HashRouter>
   )

@@ -45,6 +45,8 @@ import {
 import type { Repository } from '../data/repository'
 import { useAppStore } from './store'
 import { errorMessage } from '../data/repository'
+import { showVersionMismatch } from './versionMismatchStore'
+import { CAPABILITY_CONTENT } from '../lib/capabilityError'
 
 export type ContentArticleKind = 'document' | 'worldEntry' | 'currency' | 'chart'
 export type ContentEntity = DocumentDoc | WorldEntry | Currency | ChartEntry
@@ -325,6 +327,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
   const handleContentError = (error: unknown): void => {
     if (error instanceof Error && (error as { code?: string }).code === 'content_unsupported') {
       set({ contentUnsupported: true })
+      showVersionMismatch(CAPABILITY_CONTENT)
     }
   }
 

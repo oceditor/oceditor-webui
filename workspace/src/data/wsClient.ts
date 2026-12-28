@@ -19,6 +19,7 @@ import { CLOSE_CODE_MESSAGES, codeFromCloseCode } from './connectionIssue'
 import { inspectChannel } from './transportSecurity'
 import { normalizeAuth, isAuthReady, type ConnectionAuth } from './connectionAuth'
 import { backoffDelay, decideRetry, DEFAULT_BACKOFF } from './reconnect'
+import { CLIENT_VERSION } from '../lib/appVersion'
 
 const HANDSHAKE_TIMEOUT = 10_000
 const REQUEST_TIMEOUT = 30_000
@@ -405,7 +406,7 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
               v: 1,
               type: 'hello',
               // v1 没有账号体系与挑战应答，不带任何凭据；服务端已移除回环免鉴权，v1 将无法完成登录
-              client: { name: 'oceditor-webui', version: '0.3.1' }
+              client: { name: 'oceditor-webui', version: CLIENT_VERSION }
             })
           )
         } catch (error) {

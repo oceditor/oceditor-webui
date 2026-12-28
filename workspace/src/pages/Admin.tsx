@@ -16,6 +16,8 @@ import {
   type SessionInfo
 } from '../data/admin'
 import { formatBytes } from '../lib/format'
+import { CAPABILITY_ACL, isUnsupportedCapabilityError } from '../lib/capabilityError'
+import { showVersionMismatch } from '../app/versionMismatchStore'
 import { AuditLogList } from '../components/AuditLogList'
 import {
   Badge,
@@ -167,7 +169,8 @@ export function AdminPage() {
     if (!admin) return
     try {
       setRoles(await admin.listRoles())
-    } catch {
+    } catch (error) {
+      if (isUnsupportedCapabilityError(error)) showVersionMismatch(CAPABILITY_ACL)
       // 缺少 server.roles.read 时静默忽略，仅影响角色名称展示
     }
   }, [admin])
@@ -176,7 +179,8 @@ export function AdminPage() {
     if (!admin) return
     try {
       setPermissions(await admin.listPermissions())
-    } catch {
+    } catch (error) {
+      if (isUnsupportedCapabilityError(error)) showVersionMismatch(CAPABILITY_ACL)
       // 缺少 server.permissions.read 时静默忽略
     }
   }, [admin])
@@ -215,7 +219,8 @@ export function AdminPage() {
         }
         setLoadedTab(target)
       } catch (error) {
-        toast(errorMessage(error), 'error')
+        if (isUnsupportedCapabilityError(error)) showVersionMismatch(CAPABILITY_ACL)
+        else toast(errorMessage(error), 'error')
       } finally {
         setRefreshing(false)
       }
@@ -244,7 +249,8 @@ export function AdminPage() {
       await action()
       if (successMessage) toast(successMessage, 'success')
     } catch (error) {
-      toast(errorMessage(error), 'error')
+      if (isUnsupportedCapabilityError(error)) showVersionMismatch(CAPABILITY_ACL)
+      else toast(errorMessage(error), 'error')
     } finally {
       setBusy(null)
     }
