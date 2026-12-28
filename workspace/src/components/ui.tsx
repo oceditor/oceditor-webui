@@ -34,14 +34,14 @@ export function Button({
         ? 'btn-ghost'
         : variant === 'danger'
           ? 'btn-danger'
-          : 'btn'
+          : ''
   return (
     <button
       type={type}
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={cn(variantClass, size === 'sm' && 'btn-sm', className)}
+      className={cn('btn', variantClass, size === 'sm' && 'btn-sm', className)}
     >
       {children}
     </button>
