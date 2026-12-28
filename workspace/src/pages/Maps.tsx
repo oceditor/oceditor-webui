@@ -15,6 +15,7 @@ import {
   type Terrain
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { confirmDialog } from '../app/dialogStore'
 import { ChartBindingPanel } from '../components/ChartBindingPanel'
 import { useAssetUrl } from '../lib/hooks'
 import { useSelection } from '../lib/useSelection'
@@ -172,14 +173,14 @@ export function MapsPage() {
 
   const liveMaps = liveList(project.entities.maps)
 
-  const remove = (map: MapDoc) => {
-    if (!window.confirm(`确认将「${map.name}」移入回收站？`)) return
+  const remove = async (map: MapDoc) => {
+    if (!(await confirmDialog(`确认将「${map.name}」移入回收站？`, { danger: true }))) return
     deleteEntity('map', map.id)
     toast('地图已移入回收站', 'info')
   }
 
-  const batchDelete = () => {
-    if (!window.confirm(`确认将所选 ${selection.count} 张地图移入回收站？`)) return
+  const batchDelete = async () => {
+    if (!(await confirmDialog(`确认将所选 ${selection.count} 张地图移入回收站？`, { danger: true }))) return
     applyBatch('map', Array.from(selection.selected), { type: 'softDelete' })
     selection.clear()
   }

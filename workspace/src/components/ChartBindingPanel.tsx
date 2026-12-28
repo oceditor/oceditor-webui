@@ -8,6 +8,7 @@ import {
   type ChartTemplate
 } from '@oceditor/core'
 import { useContentStore } from '../app/contentStore'
+import { confirmDialog } from '../app/dialogStore'
 import { RadarChart } from './RadarChart'
 import { Button, Field, Select } from './ui'
 
@@ -116,9 +117,11 @@ export function ChartBindingPanel({ target, title = '五维图绑定' }: { targe
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        if (typeof window !== 'undefined' && window.confirm(`解除「${chart.title}」绑定？`)) {
-                          void deleteChart(chart)
-                        }
+                        void (async () => {
+                          if (await confirmDialog(`解除「${chart.title}」绑定？`, { danger: true })) {
+                            await deleteChart(chart)
+                          }
+                        })()
                       }}
                     >
                       解除绑定

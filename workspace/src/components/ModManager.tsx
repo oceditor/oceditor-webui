@@ -9,6 +9,7 @@ import {
   type ModPreview
 } from '../mod/runtime'
 import { useAppStore } from '../app/store'
+import { confirmDialog } from '../app/dialogStore'
 
 const CAPABILITY_LABELS: Record<CapabilityName, string> = {
   repoRead: '读取工程与历史',
@@ -151,7 +152,7 @@ export function ModManager() {
   }
 
   async function handleUninstall(id: string, name: string) {
-    if (!window.confirm(`卸载「${name}」会删除其安装记录与模组数据，确定继续？`)) return
+    if (!(await confirmDialog(`卸载「${name}」会删除其安装记录与模组数据，确定继续？`, { danger: true }))) return
     try {
       await uninstall(id)
       toast(`已卸载「${name}」`, 'info')

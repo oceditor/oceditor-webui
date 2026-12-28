@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { relationRows, type Project, type RelationRow } from '@oceditor/core'
+import { confirmDialog } from '../app/dialogStore'
 import { Badge, Button, EmptyState, Icon, Input, Select, cn } from './ui'
 
 const RELATION_COLORS: Record<string, string> = {
@@ -143,9 +144,11 @@ export function RelationList({
                 size="sm"
                 variant="danger"
                 onClick={() => {
-                  if (!window.confirm('确认删除这条关系？')) return
-                  onDelete(selected.id)
-                  setSelectedId(null)
+                  void (async () => {
+                    if (!(await confirmDialog('确认删除这条关系？', { danger: true }))) return
+                    onDelete(selected.id)
+                    setSelectedId(null)
+                  })()
                 }}
               >
                 删除

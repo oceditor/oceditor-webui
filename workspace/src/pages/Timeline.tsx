@@ -11,6 +11,7 @@ import {
   type TimelineEvent
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { ChartBindingPanel } from '../components/ChartBindingPanel'
 import {
   Badge,
@@ -347,13 +348,15 @@ function TimelineView({ project }: { project: Project }) {
           <Button
             disabled={selection.count === 0}
             onClick={() => {
-              const raw = window.prompt('为所选事件添加标签（用顿号或逗号分隔）')
-              if (!raw) return
-              const tags = raw.split(/[、,，]/).map((item) => item.trim()).filter(Boolean)
-              if (tags.length === 0) return
-              applyBatch('event', Array.from(selection.selected), { type: 'addTags', tags })
-              selection.clear()
-              toast('标签已添加', 'success')
+              void (async () => {
+                const raw = await promptDialog('为所选事件添加标签', { description: '多个标签用顿号或逗号分隔' })
+                if (!raw) return
+                const tags = raw.split(/[、,，]/).map((item) => item.trim()).filter(Boolean)
+                if (tags.length === 0) return
+                applyBatch('event', Array.from(selection.selected), { type: 'addTags', tags })
+                selection.clear()
+                toast('标签已添加', 'success')
+              })()
             }}
           >
             加标签
@@ -362,11 +365,13 @@ function TimelineView({ project }: { project: Project }) {
             variant="danger"
             disabled={selection.count === 0}
             onClick={() => {
-              if (!window.confirm(`确认将所选 ${selection.count} 个事件移入回收站？`)) return
-              applyBatch('event', Array.from(selection.selected), { type: 'softDelete' })
-              selection.clear()
-              setBatchOpen(false)
-              toast('事件已移入回收站', 'info')
+              void (async () => {
+                if (!(await confirmDialog(`确认将所选 ${selection.count} 个事件移入回收站？`, { danger: true }))) return
+                applyBatch('event', Array.from(selection.selected), { type: 'softDelete' })
+                selection.clear()
+                setBatchOpen(false)
+                toast('事件已移入回收站', 'info')
+              })()
             }}
           >
             移入回收站
@@ -420,8 +425,8 @@ function EventEditorModal({
     onClose()
   }
 
-  const remove = () => {
-    if (!window.confirm(`确认删除「${event.title}」？`)) return
+  const remove = async () => {
+    if (!(await confirmDialog(`确认删除「${event.title}」？`, { danger: true }))) return
     deleteEntity('event', event.id)
     toast('事件已删除', 'info')
     onClose()

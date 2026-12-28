@@ -12,6 +12,7 @@ import {
 } from '@oceditor/core'
 import { useContentStore } from '../app/contentStore'
 import { useAppStore } from '../app/store'
+import { confirmDialog } from '../app/dialogStore'
 import { RadarChart } from '../components/RadarChart'
 import { ChartTemplateEditor } from '../components/ChartTemplateEditor'
 import { ChartEntryEditor } from '../components/ChartEntryEditor'
@@ -204,9 +205,12 @@ export function ChartsPage() {
                         disabled={readOnly}
                         onClick={() => {
                           const tip = usage > 0 ? `该模板正被 ${usage} 张图表使用，删除会先解除绑定并保留内联维度快照。继续？` : '确认删除该模板？'
-                          if (typeof window !== 'undefined' && window.confirm(tip)) {
-                            void deleteTemplate(template).then(() => loadCharts())
-                          }
+                          void (async () => {
+                            if (await confirmDialog(tip, { danger: true })) {
+                              await deleteTemplate(template)
+                              await loadCharts()
+                            }
+                          })()
                         }}
                       >
                         删除

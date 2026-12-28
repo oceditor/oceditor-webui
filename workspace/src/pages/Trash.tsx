@@ -9,6 +9,7 @@ import {
   type TrashItem
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { confirmDialog } from '../app/dialogStore'
 import { useContentStore } from '../app/contentStore'
 import { Badge, Button, Checkbox, EmptyState, Icon, PageHeader, Toolbar } from '../components/ui'
 import { formatRelative } from '../lib/format'
@@ -102,18 +103,18 @@ export function TrashPage() {
     toast(`已恢复 ${targets.length} 项`, 'success')
   }
 
-  const purgeSelected = () => {
+  const purgeSelected = async () => {
     const targets = selectedItems()
     if (targets.length === 0) return
-    if (!window.confirm(`确认彻底删除所选 ${targets.length} 项？此操作不可撤销。`)) return
+    if (!(await confirmDialog(`确认彻底删除所选 ${targets.length} 项？此操作不可撤销。`, { danger: true }))) return
     for (const item of targets) purgeEntity(item.kind, item.id)
     setSelected(new Set())
     toast(`已彻底删除 ${targets.length} 项`, 'info')
   }
 
-  const purgeExpired = () => {
+  const purgeExpired = async () => {
     if (expired.length === 0) return
-    if (!window.confirm(`确认清理 ${expired.length} 项超过 ${retentionDays} 天的内容？`)) return
+    if (!(await confirmDialog(`确认清理 ${expired.length} 项超过 ${retentionDays} 天的内容？`, { danger: true }))) return
     for (const item of expired) purgeEntity(item.kind, item.id)
     toast(`已清理 ${expired.length} 项过期内容`, 'info')
   }
@@ -135,10 +136,12 @@ export function TrashPage() {
               variant="danger"
               disabled={items.length === 0}
               onClick={() => {
-                if (!window.confirm(`确认清空回收站中的 ${items.length} 项？此操作不可撤销。`)) return
-                emptyTrash()
-                setSelected(new Set())
-                toast('回收站已清空', 'info')
+                void (async () => {
+                  if (!(await confirmDialog(`确认清空回收站中的 ${items.length} 项？此操作不可撤销。`, { danger: true }))) return
+                  emptyTrash()
+                  setSelected(new Set())
+                  toast('回收站已清空', 'info')
+                })()
               }}
             >
               清空回收站
@@ -179,11 +182,12 @@ export function TrashPage() {
                   size="sm"
                   variant="danger"
                   onClick={() => {
-                    if (!window.confirm(`确认彻底删除「${item.title}」？此操作不可撤销。`)) return
-                    void purgeNode(item).then(async () => {
+                    void (async () => {
+                      if (!(await confirmDialog(`确认彻底删除「${item.title}」？此操作不可撤销。`, { danger: true }))) return
+                      await purgeNode(item)
                       toast(`已彻底删除「${item.title}」`, 'info')
                       await loadContentTrash()
-                    })
+                    })()
                   }}
                 >
                   彻底删除
@@ -244,8 +248,10 @@ export function TrashPage() {
                             size="sm"
                             variant="danger"
                             onClick={() => {
-                              if (!window.confirm(`确认彻底删除「${item.label}」？`)) return
-                              purgeEntity(item.kind, item.id)
+                              void (async () => {
+                                if (!(await confirmDialog(`确认彻底删除「${item.label}」？`, { danger: true }))) return
+                                purgeEntity(item.kind, item.id)
+                              })()
                             }}
                           >
                             删除

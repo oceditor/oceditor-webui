@@ -4,6 +4,7 @@ import type { MaintenanceRepairResult, MaintenanceReportResult } from '@oceditor
 import { useAppStore } from '../app/store'
 import { formatErrorToast } from '../lib/errorText'
 import { clientVersionForSchema } from '../lib/appVersion'
+import { confirmDialog } from '../app/dialogStore'
 import type { BackupList } from '../data/repository'
 import {
   ADMIN_PERMISSION_GROUPS,
@@ -628,16 +629,18 @@ export function AdminPage() {
                                   size="sm"
                                   disabled={busy !== null}
                                   onClick={() => {
-                                    if (!window.confirm('还原会用该备份覆盖当前数据库与资产，并自动创建 pre-restore 备份。确定继续？')) return
-                                    if (!window.confirm('请再次确认：立刻还原备份？所有在线用户可能受到影响。')) return
-                                    void withAction(
-                                      'backup-restore',
-                                      async () => {
-                                        await repo.restoreBackup(entry.id)
-                                        await loadTab('ops')
-                                      },
-                                      '已还原备份，请刷新页面重新载入工程'
-                                    )
+                                    void (async () => {
+                                      if (!(await confirmDialog('还原会用该备份覆盖当前数据库与资产，并自动创建 pre-restore 备份。确定继续？', { title: '还原备份', danger: true }))) return
+                                      if (!(await confirmDialog('请再次确认：立刻还原备份？所有在线用户可能受到影响。', { title: '再次确认', confirmText: '立刻还原', danger: true }))) return
+                                      await withAction(
+                                        'backup-restore',
+                                        async () => {
+                                          await repo.restoreBackup(entry.id)
+                                          await loadTab('ops')
+                                        },
+                                        '已还原备份，请刷新页面重新载入工程'
+                                      )
+                                    })()
                                   }}
                                 >
                                   {busy === 'backup-restore' ? '处理中…' : '还原'}
@@ -649,15 +652,17 @@ export function AdminPage() {
                                   variant="danger"
                                   disabled={busy !== null}
                                   onClick={() => {
-                                    if (!window.confirm('确定删除该备份？删除后无法恢复。')) return
-                                    void withAction(
-                                      'backup-delete',
-                                      async () => {
-                                        await repo.deleteBackup(entry.id)
-                                        await loadTab('ops')
-                                      },
-                                      '备份已删除'
-                                    )
+                                    void (async () => {
+                                      if (!(await confirmDialog('确定删除该备份？删除后无法恢复。', { danger: true }))) return
+                                      await withAction(
+                                        'backup-delete',
+                                        async () => {
+                                          await repo.deleteBackup(entry.id)
+                                          await loadTab('ops')
+                                        },
+                                        '备份已删除'
+                                      )
+                                    })()
                                   }}
                                 >
                                   删除
@@ -708,15 +713,17 @@ export function AdminPage() {
                         variant="primary"
                         disabled={busy !== null || !maintenanceProject}
                         onClick={() => {
-                          if (!window.confirm('安全修复会修改该工程的 revision 与内容，确定继续？')) return
-                          void withAction(
-                            'maintenance-repair',
-                            async () => {
-                              const result = await admin.maintenanceRepair(maintenanceProject, true)
-                              setMaintenanceResult(reportText(result))
-                            },
-                            '修复完成'
-                          )
+                          void (async () => {
+                            if (!(await confirmDialog('安全修复会修改该工程的 revision 与内容，确定继续？', { danger: true }))) return
+                            await withAction(
+                              'maintenance-repair',
+                              async () => {
+                                const result = await admin.maintenanceRepair(maintenanceProject, true)
+                                setMaintenanceResult(reportText(result))
+                              },
+                              '修复完成'
+                            )
+                          })()
                         }}
                       >
                         {busy === 'maintenance-repair' ? '修复中…' : '安全修复'}
@@ -801,15 +808,17 @@ export function AdminPage() {
                                       disabled={self || busy !== null}
                                       title={self ? '不能在管理接口中删除自己的账号' : undefined}
                                       onClick={() => {
-                                        if (!window.confirm(`确定删除用户 ${user.name}？其令牌与设备会一并失效。`)) return
-                                        void withAction(
-                                          'user-delete',
-                                          async () => {
-                                            await admin.deleteUser(user.id)
-                                            await loadTab('users')
-                                          },
-                                          '用户已删除'
-                                        )
+                                        void (async () => {
+                                          if (!(await confirmDialog(`确定删除用户 ${user.name}？其令牌与设备会一并失效。`, { danger: true }))) return
+                                          await withAction(
+                                            'user-delete',
+                                            async () => {
+                                              await admin.deleteUser(user.id)
+                                              await loadTab('users')
+                                            },
+                                            '用户已删除'
+                                          )
+                                        })()
                                       }}
                                     >
                                       删除
@@ -886,15 +895,17 @@ export function AdminPage() {
                                     disabled={role.builtin || busy !== null}
                                     title={role.builtin ? '内置角色不可删除' : undefined}
                                     onClick={() => {
-                                      if (!window.confirm(`确定删除角色 ${role.key}？`)) return
-                                      void withAction(
-                                        'role-delete',
-                                        async () => {
-                                          await admin.deleteRole(role.key)
-                                          await loadTab('roles')
-                                        },
-                                        '角色已删除'
-                                      )
+                                      void (async () => {
+                                        if (!(await confirmDialog(`确定删除角色 ${role.key}？`, { danger: true }))) return
+                                        await withAction(
+                                          'role-delete',
+                                          async () => {
+                                            await admin.deleteRole(role.key)
+                                            await loadTab('roles')
+                                          },
+                                          '角色已删除'
+                                        )
+                                      })()
                                     }}
                                   >
                                     删除
@@ -960,15 +971,17 @@ export function AdminPage() {
                                     disabled={item.builtin || busy !== null}
                                     title={item.builtin ? '内置权限标识不可删除' : undefined}
                                     onClick={() => {
-                                      if (!window.confirm(`确定删除权限标识 ${item.code}？它会同时从所有角色中移除。`)) return
-                                      void withAction(
-                                        'perm-delete',
-                                        async () => {
-                                          await admin.deletePermission(item.code)
-                                          await loadTab('permissions')
-                                        },
-                                        '权限标识已删除'
-                                      )
+                                      void (async () => {
+                                        if (!(await confirmDialog(`确定删除权限标识 ${item.code}？它会同时从所有角色中移除。`, { danger: true }))) return
+                                        await withAction(
+                                          'perm-delete',
+                                          async () => {
+                                            await admin.deletePermission(item.code)
+                                            await loadTab('permissions')
+                                          },
+                                          '权限标识已删除'
+                                        )
+                                      })()
                                     }}
                                   >
                                     删除
@@ -1020,15 +1033,17 @@ export function AdminPage() {
                                 variant="danger"
                                 disabled={!item.active || busy !== null}
                                 onClick={() => {
-                                  if (!window.confirm('确定吊销该会话/令牌？该用户对应连接会立即下线。')) return
-                                  void withAction(
-                                    'session-revoke',
-                                    async () => {
-                                      await admin.revokeSession(item.id)
-                                      await loadTab('sessions')
-                                    },
-                                    '已吊销会话'
-                                  )
+                                  void (async () => {
+                                    if (!(await confirmDialog('确定吊销该会话/令牌？该用户对应连接会立即下线。', { danger: true }))) return
+                                    await withAction(
+                                      'session-revoke',
+                                      async () => {
+                                        await admin.revokeSession(item.id)
+                                        await loadTab('sessions')
+                                      },
+                                      '已吊销会话'
+                                    )
+                                  })()
                                 }}
                               >
                                 吊销
@@ -1071,15 +1086,17 @@ export function AdminPage() {
                                 variant="danger"
                                 disabled={Boolean(item.revokedAt) || busy !== null}
                                 onClick={() => {
-                                  if (!window.confirm('确定吊销该设备？其关联令牌一并失效并立即下线。')) return
-                                  void withAction(
-                                    'device-revoke',
-                                    async () => {
-                                      await admin.revokeDevice(item.id)
-                                      await loadTab('sessions')
-                                    },
-                                    '已吊销设备'
-                                  )
+                                  void (async () => {
+                                    if (!(await confirmDialog('确定吊销该设备？其关联令牌一并失效并立即下线。', { danger: true }))) return
+                                    await withAction(
+                                      'device-revoke',
+                                      async () => {
+                                        await admin.revokeDevice(item.id)
+                                        await loadTab('sessions')
+                                      },
+                                      '已吊销设备'
+                                    )
+                                  })()
                                 }}
                               >
                                 吊销
@@ -1140,15 +1157,17 @@ export function AdminPage() {
                             variant="danger"
                             disabled={!item.active || busy !== null}
                             onClick={() => {
-                              if (!window.confirm('确定撤销该邀请码？')) return
-                              void withAction(
-                                'invite-revoke',
-                                async () => {
-                                  await admin.revokeInvite(item.id)
-                                  await loadTab('invites')
-                                },
-                                '邀请码已撤销'
-                              )
+                              void (async () => {
+                                if (!(await confirmDialog('确定撤销该邀请码？', { danger: true }))) return
+                                await withAction(
+                                  'invite-revoke',
+                                  async () => {
+                                    await admin.revokeInvite(item.id)
+                                    await loadTab('invites')
+                                  },
+                                  '邀请码已撤销'
+                                )
+                              })()
                             }}
                           >
                             撤销

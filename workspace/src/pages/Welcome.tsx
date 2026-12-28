@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
+import { confirmDialog } from '../app/dialogStore'
 import { getWorkspaceHost } from '../host'
 import { formatErrorToast } from '../lib/errorText'
 import { formatConnectionIssue } from '../data/connectionIssue'
@@ -92,7 +93,11 @@ export function WelcomePage() {
     } catch (error) {
       const message = formatErrorToast(error)
       if (message.includes('已存在')) {
-        const overwrite = window.confirm(`${message}\n\n是否覆盖导入？该工程当前数据将被替换。`)
+        const overwrite = await confirmDialog(`${message}\n\n是否覆盖导入？该工程当前数据将被替换。`, {
+          title: '工程已存在',
+          confirmText: '覆盖导入',
+          danger: true
+        })
         if (overwrite) {
           try {
             const meta = await importProject(file, true)
@@ -235,8 +240,10 @@ export function WelcomePage() {
                         size="sm"
                         variant="danger"
                         onClick={() => {
-                          if (!window.confirm(`确认彻底删除「${project.name}」？此操作不可撤销。`)) return
-                          void purgeProject(project.id)
+                          void (async () => {
+                            if (!(await confirmDialog(`确认彻底删除「${project.name}」？此操作不可撤销。`, { danger: true }))) return
+                            await purgeProject(project.id)
+                          })()
                         }}
                       >
                         彻底删除

@@ -4,6 +4,7 @@ import { useAppStore } from './app/store'
 import { useContentStore } from './app/contentStore'
 import { AppShell } from './layout/AppShell'
 import { VersionMismatchDialog } from './components/VersionMismatchDialog'
+import { DialogHost } from './components/DialogHost'
 import { Spinner } from './components/ui'
 
 const WelcomePage = lazy(() => import('./pages/Welcome').then((module) => ({ default: module.WelcomePage })))
@@ -127,6 +128,7 @@ export function WorkspaceApp() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <VersionMismatchDialog />
+        <DialogHost />
       </Suspense>
     </HashRouter>
   )

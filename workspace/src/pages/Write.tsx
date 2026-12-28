@@ -14,6 +14,7 @@ import {
   type Project
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { BatchBar } from '../components/BatchBar'
 import { RichTextEditor } from '../components/RichTextEditor'
 import {
@@ -197,13 +198,13 @@ export function WritePage() {
     }
   }
 
-  const removeChapter = (doc: DocumentDoc): void => {
+  const removeChapter = async (doc: DocumentDoc): Promise<void> => {
     const childCount = docs.filter((item) => item.parentId === doc.id).length
     const message =
       childCount > 0
         ? `确定将「${doc.title}」移入回收站？其中 ${childCount} 个子章节会变为顶层章节。`
         : `确定将「${doc.title}」移入回收站？`
-    if (!window.confirm(message)) return
+    if (!(await confirmDialog(message, { danger: true }))) return
     try {
       deleteEntity('document', doc.id)
       toast('章节已移入回收站', 'info')
@@ -212,14 +213,14 @@ export function WritePage() {
     }
   }
 
-  const batchDelete = () => {
-    if (!window.confirm(`确认将所选 ${selection.count} 个章节移入回收站？`)) return
+  const batchDelete = async () => {
+    if (!(await confirmDialog(`确认将所选 ${selection.count} 个章节移入回收站？`, { danger: true }))) return
     applyBatch('document', Array.from(selection.selected), { type: 'softDelete' })
     selection.clear()
   }
 
-  const batchTag = () => {
-    const raw = window.prompt('为所选章节添加标签（用顿号或逗号分隔）')
+  const batchTag = async () => {
+    const raw = await promptDialog('为所选章节添加标签', { description: '多个标签用顿号或逗号分隔' })
     if (!raw) return
     const tags = raw.split(/[、,，]/).map((item) => item.trim()).filter(Boolean)
     if (tags.length === 0) return
@@ -436,8 +437,8 @@ export function DocumentEditorPage() {
     }
   }
 
-  const handleDelete = (): void => {
-    if (!window.confirm(`确定删除「${doc.title}」？此操作不可撤销。`)) return
+  const handleDelete = async (): Promise<void> => {
+    if (!(await confirmDialog(`确定删除「${doc.title}」？此操作不可撤销。`, { danger: true }))) return
     try {
       deleteEntity('document', doc.id)
       toast('章节已删除', 'info')

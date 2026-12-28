@@ -3,6 +3,7 @@ import type { ContentNodeSummary } from '@oceditor/core'
 import { useContentStore } from '../app/contentStore'
 import { useAppStore } from '../app/store'
 import { useVirtualRows } from '../lib/virtualRows'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { Button, Icon, Modal, cn } from './ui'
 
 interface VisibleRow {
@@ -124,8 +125,10 @@ export function ArticleTreePane({ workId, viewId }: { workId: string; viewId?: s
           variant="ghost"
           disabled={readOnly || busy}
           onClick={() => {
-            const title = typeof window !== 'undefined' ? window.prompt('目录名称', '新目录') : '新目录'
-            if (title !== null) void createFolder(workId, selected?.nodeType === 'folder' ? selected.nodeId : null, title || '新目录')
+            void (async () => {
+              const title = await promptDialog('目录名称', { defaultValue: '新目录' })
+              if (title !== null) await createFolder(workId, selected?.nodeType === 'folder' ? selected.nodeId : null, title || '新目录')
+            })()
           }}
         >
           <Icon name="plus" size={14} /> 目录
@@ -136,15 +139,16 @@ export function ArticleTreePane({ workId, viewId }: { workId: string; viewId?: s
           disabled={readOnly || !selected || busy}
           onClick={() => {
             if (!selected) return
-            const title = typeof window !== 'undefined' ? window.prompt('重命名', selected.title) : selected.title
-            if (title && title !== selected.title) {
-              if (selected.nodeType === 'folder') void renameNode(selected, title)
-              else if (selected.targetKind && selected.targetId) {
-                void openArticle(selected.targetKind, selected.targetId, selected.nodeId).then(() =>
+            void (async () => {
+              const title = await promptDialog('重命名', { defaultValue: selected.title })
+              if (title && title !== selected.title) {
+                if (selected.nodeType === 'folder') await renameNode(selected, title)
+                else if (selected.targetKind && selected.targetId) {
+                  await openArticle(selected.targetKind, selected.targetId, selected.nodeId)
                   useContentStore.getState().updateArticle({ title })
-                )
+                }
               }
-            }
+            })()
           }}
         >
           <Icon name="edit" size={14} /> 重命名
@@ -165,9 +169,12 @@ export function ArticleTreePane({ workId, viewId }: { workId: string; viewId?: s
           variant="ghost"
           disabled={readOnly || !selected || busy}
           onClick={() => {
-            if (selected && typeof window !== 'undefined' && window.confirm(`删除「${selected.title}」及其子项？`)) {
-              void deleteNode(selected)
-            }
+            if (!selected) return
+            void (async () => {
+              if (await confirmDialog(`删除「${selected.title}」及其子项？`, { danger: true })) {
+                await deleteNode(selected)
+              }
+            })()
           }}
         >
           <Icon name="trash" size={14} /> 删除

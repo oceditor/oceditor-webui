@@ -14,6 +14,7 @@ import {
   type WorldEntry
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { BatchBar } from '../components/BatchBar'
 import { FieldControl, TextListInput } from '../components/FieldControl'
 import { RichTextEditor } from '../components/RichTextEditor'
@@ -104,8 +105,8 @@ export function WorldPage() {
     selection.clear()
   }
 
-  const batchTag = () => {
-    const raw = window.prompt('为所选条目添加标签（用顿号或逗号分隔）')
+  const batchTag = async () => {
+    const raw = await promptDialog('为所选条目添加标签', { description: '多个标签用顿号或逗号分隔' })
     if (!raw) return
     const tags = raw.split(/[、,，]/).map((item) => item.trim()).filter(Boolean)
     if (tags.length === 0) return
@@ -113,8 +114,8 @@ export function WorldPage() {
     selection.clear()
   }
 
-  const batchDelete = () => {
-    if (!window.confirm(`确认将所选 ${selection.count} 个条目移入回收站？`)) return
+  const batchDelete = async () => {
+    if (!(await confirmDialog(`确认将所选 ${selection.count} 个条目移入回收站？`, { danger: true }))) return
     applyBatch('worldEntry', Array.from(selection.selected), { type: 'softDelete' })
     selection.clear()
   }
@@ -401,10 +402,12 @@ export function WorldEditorPage() {
           variant="danger"
           size="sm"
           onClick={() => {
-            if (window.confirm(`确定将条目「${entry.title}」移入回收站？`)) {
-              deleteEntity('worldEntry', entry.id)
-              navigate(`/p/${project.id}/world`)
-            }
+            void (async () => {
+              if (await confirmDialog(`确定将条目「${entry.title}」移入回收站？`, { danger: true })) {
+                deleteEntity('worldEntry', entry.id)
+                navigate(`/p/${project.id}/world`)
+              }
+            })()
           }}
         >
           <Icon name="trash" />

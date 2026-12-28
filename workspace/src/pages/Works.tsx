@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { WORK_KINDS, WORK_KIND_DEFS, sortWorks, type Work, type WorkKind } from '@oceditor/core'
 import { useContentStore } from '../app/contentStore'
 import { useAppStore } from '../app/store'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { Badge, Button, Field, Input, Modal, PageHeader, Select, Textarea } from '../components/ui'
 
 export function WorksPage() {
@@ -119,8 +120,10 @@ export function WorksPage() {
                   variant="ghost"
                   disabled={readOnly}
                   onClick={() => {
-                    const next = typeof window !== 'undefined' ? window.prompt('作品名称', work.title) : null
-                    if (next && next.trim() && next !== work.title) void saveWork(work, { title: next.trim() })
+                    void (async () => {
+                      const next = await promptDialog('作品名称', { defaultValue: work.title })
+                      if (next && next !== work.title) await saveWork(work, { title: next })
+                    })()
                   }}
                 >
                   重命名
@@ -158,9 +161,11 @@ export function WorksPage() {
                   variant="ghost"
                   disabled={readOnly || works.length <= 1}
                   onClick={() => {
-                    if (typeof window !== 'undefined' && window.confirm(`删除作品「${work.title}」？文章不会物理删除。`)) {
-                      void deleteWork(work)
-                    }
+                    void (async () => {
+                      if (await confirmDialog(`删除作品「${work.title}」？文章不会物理删除。`, { danger: true })) {
+                        await deleteWork(work)
+                      }
+                    })()
                   }}
                 >
                   删除

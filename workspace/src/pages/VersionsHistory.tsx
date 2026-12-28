@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ChangeAction, ChangeKind, CommitRecord, EntityChangeRecord } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { formatErrorToast } from '../lib/errorText'
 import { formatDateTime } from '../lib/format'
 import { Badge, Button, EmptyState, Select, Spinner, cn } from '../components/ui'
@@ -194,8 +195,8 @@ export function HistoryPanel() {
   }
 
   const handleCreateBranch = async () => {
-    const name = window.prompt('新分支名称')
-    if (!name?.trim()) return
+    const name = await promptDialog('新分支名称', { description: '分支用于保存一条独立的历史线' })
+    if (!name) return
     try {
       await createBranch({ name: name.trim() })
       setBranchFilter('all')
@@ -206,7 +207,7 @@ export function HistoryPanel() {
 
   const handleRenameBranch = async () => {
     if (!currentBranch) return
-    const name = window.prompt('分支新名称', currentBranch.name)
+    const name = await promptDialog('分支新名称', { defaultValue: currentBranch.name })
     if (!name?.trim() || name.trim() === currentBranch.name) return
     try {
       await renameBranch(currentBranch.id, name.trim())
@@ -217,7 +218,7 @@ export function HistoryPanel() {
 
   const handleDeleteBranch = async () => {
     if (!currentBranch) return
-    if (!window.confirm(`确认删除分支「${currentBranch.name}」？该分支的提交记录仍会保留。`)) return
+    if (!(await confirmDialog(`确认删除分支「${currentBranch.name}」？该分支的提交记录仍会保留。`, { danger: true }))) return
     try {
       await deleteBranch(currentBranch.id)
       setBranchFilter('all')
@@ -227,7 +228,7 @@ export function HistoryPanel() {
   }
 
   const handleSwitchBranch = async (branchId: string) => {
-    if (!window.confirm('切换分支会先保存当前分支，再恢复到目标分支的最新状态，确定继续？')) return
+    if (!(await confirmDialog('切换分支会先保存当前分支，再恢复到目标分支的最新状态，确定继续？'))) return
     try {
       await switchBranch(branchId)
       setBranchFilter('all')

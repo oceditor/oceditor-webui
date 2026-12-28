@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAppStore, type ThemeMode } from '../app/store'
+import { confirmDialog } from '../app/dialogStore'
 import { getWorkspaceHost } from '../host'
 import { formatErrorToast } from '../lib/errorText'
 import { CLIENT_VERSION } from '../lib/appVersion'
@@ -178,7 +179,7 @@ export function GlobalSettingsPage() {
   }
 
   async function handleDeleteBackup(id: string) {
-    if (!window.confirm('确定删除该备份？删除后无法恢复。')) return
+    if (!(await confirmDialog('确定删除该备份？删除后无法恢复。', { danger: true }))) return
     setBackupBusy(id)
     try {
       await repo.deleteBackup(id)
@@ -192,8 +193,9 @@ export function GlobalSettingsPage() {
   }
 
   async function handleRestoreBackup(id: string) {
-    const confirmed = window.confirm(
-      '还原会用该备份覆盖当前数据库与资产，并自动创建一个 pre-restore 备份。\n请先关闭所有正在编辑的工程。\n\n确定继续？'
+    const confirmed = await confirmDialog(
+      '还原会用该备份覆盖当前数据库与资产，并自动创建一个 pre-restore 备份。\n请先关闭所有正在编辑的工程。\n\n确定继续？',
+      { title: '还原备份', danger: true }
     )
     if (!confirmed) return
     setBackupBusy(id)

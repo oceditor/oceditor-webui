@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { assetUsageCount, collectAssetReferences, liveList, type AssetMeta } from '@oceditor/core'
 import { useAppStore } from '../app/store'
+import { confirmDialog } from '../app/dialogStore'
 import { useAssetUrl } from '../lib/hooks'
 import { formatBytes } from '../lib/format'
 import { useSelection } from '../lib/useSelection'
@@ -155,7 +156,7 @@ export function AssetsPage() {
       toast(`「${asset.name}」仍被 ${refs.length} 处引用，无法删除`, 'error')
       return
     }
-    if (!window.confirm(`确定删除「${asset.name}」？此操作不可撤销。`)) return
+    if (!(await confirmDialog(`确定删除「${asset.name}」？此操作不可撤销。`, { danger: true }))) return
     try {
       await deleteAsset(asset.id)
       setSelectedId(null)
@@ -200,7 +201,7 @@ export function AssetsPage() {
       toast('没有可清理的未引用资产（7 天内新建的资产会保留）', 'info')
       return
     }
-    if (!window.confirm(`将删除 ${targets.length} 个超过 7 天且未被引用的资产，确定继续？`)) return
+    if (!(await confirmDialog(`将删除 ${targets.length} 个超过 7 天且未被引用的资产，确定继续？`, { danger: true }))) return
     setCleaning(true)
     let removed = 0
     for (const asset of targets) {
@@ -228,7 +229,7 @@ export function AssetsPage() {
       return
     }
     const suffix = blocked > 0 ? `，另有 ${blocked} 个被引用的资产会跳过` : ''
-    if (!window.confirm(`将删除 ${deletable.length} 个未引用资产${suffix}，确定继续？`)) return
+    if (!(await confirmDialog(`将删除 ${deletable.length} 个未引用资产${suffix}，确定继续？`, { danger: true }))) return
     let removed = 0
     for (const asset of deletable) {
       try {

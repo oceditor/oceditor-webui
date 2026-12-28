@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAppStore } from '../app/store'
 import { formatErrorToast } from '../lib/errorText'
+import { confirmDialog } from '../app/dialogStore'
 import type { ProjectMember, ProjectMemberCandidate } from '../data/repository'
 import { PROJECT_ACCESS_LABELS, PROJECT_ACCESS_TONES } from '../data/members'
 import { AuditLogList } from './AuditLogList'
@@ -152,10 +153,12 @@ export function ProjectMembersDialog({
                           variant="danger"
                           disabled={busy !== null}
                           onClick={() => {
-                            if (!window.confirm(`确认移除成员 ${member.username}？`)) return
-                            void apply(`remove:${member.userId}`, () =>
-                              membersApi.remove(projectId, member.userId)
-                            )
+                            void (async () => {
+                              if (!(await confirmDialog(`确认移除成员 ${member.username}？`, { danger: true }))) return
+                              await apply(`remove:${member.userId}`, () =>
+                                membersApi.remove(projectId, member.userId)
+                              )
+                            })()
                           }}
                         >
                           移除

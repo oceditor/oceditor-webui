@@ -3,6 +3,7 @@ import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import { blocksToText, type RichDoc } from '@oceditor/core'
+import { promptDialog } from '../app/dialogStore'
 import { cn } from './ui'
 
 function ToolbarButton({
@@ -163,8 +164,10 @@ export function RichTextEditor({
           <ToolbarButton
             label="插入角色提及 @"
             onClick={() => {
-              const name = window.prompt('提及角色名（正文输入 @名字 即可建立关联）')
-              if (name?.trim()) insertText(editor, `@${name.trim()} `)
+              void (async () => {
+                const name = await promptDialog('提及角色名', { description: '正文输入 @名字 即可建立关联' })
+                if (name?.trim()) insertText(editor, `@${name.trim()} `)
+              })()
             }}
           >
             @
@@ -172,8 +175,10 @@ export function RichTextEditor({
           <ToolbarButton
             label="插入条目引用 [[ ]]"
             onClick={() => {
-              const title = window.prompt('引用条目标题（正文输入 [[标题]] 即可建立双链）')
-              if (title?.trim()) insertText(editor, `[[${title.trim()}]] `)
+              void (async () => {
+                const title = await promptDialog('引用条目标题', { description: '正文输入 [[标题]] 即可建立双链' })
+                if (title?.trim()) insertText(editor, `[[${title.trim()}]] `)
+              })()
             }}
           >
             [[ ]]

@@ -13,6 +13,7 @@ import {
 import { FieldControl, TextListInput } from '../components/FieldControl'
 import { BatchBar } from '../components/BatchBar'
 import { useAppStore } from '../app/store'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { RichTextEditor } from '../components/RichTextEditor'
 import { ChartBindingPanel } from '../components/ChartBindingPanel'
 import { VersionBadge } from '../components/VersionBadge'
@@ -121,8 +122,8 @@ export function CharactersPage() {
     setSelected(new Set())
   }
 
-  const addTagSelected = () => {
-    const raw = window.prompt('为所选角色添加标签（用顿号或逗号分隔）')
+  const addTagSelected = async () => {
+    const raw = await promptDialog('为所选角色添加标签', { description: '多个标签用顿号或逗号分隔' })
     if (!raw) return
     const tags = raw.split(/[、,，]/).map((item) => item.trim()).filter(Boolean)
     if (tags.length === 0) return
@@ -130,8 +131,8 @@ export function CharactersPage() {
     setSelected(new Set())
   }
 
-  const deleteSelected = () => {
-    if (!window.confirm(`确认将所选 ${selected.size} 个角色移入回收站？`)) return
+  const deleteSelected = async () => {
+    if (!(await confirmDialog(`确认将所选 ${selected.size} 个角色移入回收站？`, { danger: true }))) return
     applyBatch('character', Array.from(selected), { type: 'softDelete' })
     setSelected(new Set())
   }
@@ -305,9 +306,11 @@ export function CharactersPage() {
                     <IconButton
                       label="删除"
                       onClick={() => {
-                        if (window.confirm(`确定将角色「${character.name}」移入回收站？`)) {
-                          deleteEntity('character', character.id)
-                        }
+                        void (async () => {
+                          if (await confirmDialog(`确定将角色「${character.name}」移入回收站？`, { danger: true })) {
+                            deleteEntity('character', character.id)
+                          }
+                        })()
                       }}
                     >
                       <Icon name="trash" size={14} />
@@ -393,10 +396,12 @@ export function CharacterEditorPage() {
           variant="danger"
           size="sm"
           onClick={() => {
-            if (window.confirm(`确定删除角色「${character.name}」？`)) {
-              deleteEntity('character', character.id)
-              navigate(`/p/${project.id}/characters`)
-            }
+            void (async () => {
+              if (await confirmDialog(`确定删除角色「${character.name}」？`, { danger: true })) {
+                deleteEntity('character', character.id)
+                navigate(`/p/${project.id}/characters`)
+              }
+            })()
           }}
         >
           <Icon name="trash" />

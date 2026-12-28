@@ -9,6 +9,7 @@ import {
 } from '@oceditor/core'
 import { useContentStore } from '../app/contentStore'
 import { useAppStore } from '../app/store'
+import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { ArticleTreePane } from '../components/ArticleTreePane'
 import { ArticleDocumentEditor } from '../components/ArticleDocumentEditor'
 import { WorldEntryEditor } from '../components/WorldEntryEditor'
@@ -225,8 +226,10 @@ export function WorkEditorPage() {
           variant="ghost"
           disabled={readOnly}
           onClick={() => {
-            const title = typeof window !== 'undefined' ? window.prompt('目录名称', '新目录') : null
-            if (title) void createFolder(workId, selectedFolder?.nodeId ?? null, title)
+            void (async () => {
+              const title = await promptDialog('目录名称', { defaultValue: '新目录' })
+              if (title) await createFolder(workId, selectedFolder?.nodeId ?? null, title)
+            })()
           }}
         >
           + 目录
@@ -434,9 +437,11 @@ export function WorkEditorPage() {
                   variant="ghost"
                   disabled={Object.keys(activeArticle.dirtyFields).length === 0}
                   onClick={() => {
-                    if (typeof window !== 'undefined' && window.confirm('恢复为上次提交版本？本机草稿会被清除。')) {
-                      void discardLocal()
-                    }
+                    void (async () => {
+                      if (await confirmDialog('恢复为上次提交版本？本机草稿会被清除。', { danger: true })) {
+                        await discardLocal()
+                      }
+                    })()
                   }}
                 >
                   恢复上次提交
