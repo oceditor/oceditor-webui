@@ -18,9 +18,17 @@ const https =
 // 允许通过域名访问的站点（如 frp 隧道域名）
 const allowedHosts = ['frp-gap.com']
 
+// 客户端版本的唯一来源：本仓库 package.json 的 version
+const pkg = JSON.parse(
+  readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8')
+) as { version: string }
+
 export default defineConfig({
   // 相对 base：GitHub Pages 子路径与 Electron app:// 都可直接使用
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version)
+  },
   plugins: [react()],
   server: { https, allowedHosts, fs: { allow: ['..'] } },
   preview: { https, allowedHosts },

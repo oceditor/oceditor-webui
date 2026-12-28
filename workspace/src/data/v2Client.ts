@@ -27,6 +27,7 @@ import {
 } from './transportSecurity'
 import { normalizeAuth } from './connectionAuth'
 import { probeServer, CLOSE_CODE_MESSAGES, codeFromCloseCode, type ServerProbe } from './connectionIssue'
+import { CLIENT_VERSION } from '../lib/appVersion'
 import type { DownloadedFile, RpcClient, RpcClientOptions } from './wsClient'
 
 type V2Frame = Parameters<typeof protocolV2.encodeFrame>[0]
@@ -57,7 +58,6 @@ const BINARY_TIMEOUT = 10 * 60_000
 const HEARTBEAT_INTERVAL = 20_000
 const BACKPRESSURE_BYTES = 4 * 1024 * 1024
 const MAX_RECONNECT_ATTEMPTS = DEFAULT_BACKOFF.maxAttempts
-const CLIENT_VERSION = '0.3.1'
 const SCHEMA_HASH = '3'
 const AUTH_LOGIN_OP = OP_IDS['auth.login']
 const AUTH_BOOTSTRAP_OP = OP_IDS['auth.bootstrap']

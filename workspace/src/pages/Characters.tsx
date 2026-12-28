@@ -15,6 +15,7 @@ import { BatchBar } from '../components/BatchBar'
 import { useAppStore } from '../app/store'
 import { RichTextEditor } from '../components/RichTextEditor'
 import { ChartBindingPanel } from '../components/ChartBindingPanel'
+import { VersionBadge } from '../components/VersionBadge'
 import {
   Badge,
   Button,
@@ -386,6 +387,7 @@ export function CharacterEditorPage() {
             revision {character.revision} · 更新于 {formatRelative(character.updatedAt)}
           </p>
         </div>
+        <VersionBadge />
         <Badge tone={STATUS_TONE[character.status]}>{STATUS_LABEL[character.status]}</Badge>
         <Button
           variant="danger"

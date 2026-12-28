@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { MaintenanceRepairResult, MaintenanceReportResult } from '@oceditor/core'
 import { useAppStore } from '../app/store'
 import { formatErrorToast } from '../lib/errorText'
+import { clientVersionForSchema } from '../lib/appVersion'
 import type { BackupList } from '../data/repository'
 import {
   ADMIN_PERMISSION_GROUPS,
@@ -548,8 +549,12 @@ export function AdminPage() {
                           <dd className="text-ink">{formatUptime(status.uptime)}</dd>
                         </div>
                         <div className="flex justify-between gap-2">
-                          <dt className="text-muted">schemaVersion</dt>
-                          <dd className="text-ink">{status.schemaVersion}</dd>
+                          <dt className="text-muted">数据格式版本</dt>
+                          <dd className="text-ink">
+                            {clientVersionForSchema(status.schemaVersion)
+                              ? `v${clientVersionForSchema(status.schemaVersion)}（数据格式 v${status.schemaVersion}）`
+                              : `数据格式 v${status.schemaVersion}`}
+                          </dd>
                         </div>
                         <div className="flex justify-between gap-2">
                           <dt className="text-muted">数据库大小</dt>

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAppStore, type ThemeMode } from '../app/store'
 import { getWorkspaceHost } from '../host'
 import { formatErrorToast } from '../lib/errorText'
+import { CLIENT_VERSION } from '../lib/appVersion'
 import { RepositoryError, type BackupList } from '../data/repository'
 import { formatConnectionIssue } from '../data/connectionIssue'
 import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
@@ -330,12 +331,17 @@ export function GlobalSettingsPage() {
               </div>
             )}
 
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-xs">
+              <span className="text-muted">客户端版本</span>
+              <span className="font-mono text-ink">v{CLIENT_VERSION}</span>
+              <span className="text-muted">服务端版本</span>
+              <span className="font-mono text-ink">
+                {serverInfo ? `v${serverInfo.version}` : connection.mode === 'remote' ? '未获取' : '本地模式'}
+              </span>
+            </div>
+
             {serverInfo ? (
               <dl className="grid grid-cols-2 gap-2 rounded-xl border border-line px-3 py-3 text-xs">
-                <div className="flex justify-between gap-2">
-                  <dt className="text-muted">版本</dt>
-                  <dd className="font-mono text-ink">v{serverInfo.version}</dd>
-                </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-muted">协议</dt>
                   <dd className="text-ink">

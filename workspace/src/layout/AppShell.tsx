@@ -9,6 +9,7 @@ import { ConflictDialog } from '../components/ConflictDialog'
 import { ArticleConflictDialog } from '../components/ArticleConflictDialog'
 import { Badge, Icon, IconButton, cn } from '../components/ui'
 import { useProblemsStore, visibleProblems } from '../app/problemsStore'
+import { CLIENT_VERSION } from '../lib/appVersion'
 import { useNavItems } from '../ui/registry'
 import { hasAnyAdminPermission } from '../data/admin'
 import { ProjectMembersDialog } from '../components/ProjectMembersDialog'
@@ -320,6 +321,9 @@ export function AppShell() {
               <Icon name={theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'settings'} />
             </IconButton>
           </div>
+          <p className="font-mono text-[11px] text-muted" title={`客户端版本 v${CLIENT_VERSION}`}>
+            v{CLIENT_VERSION}
+          </p>
           {hasAnyAdminPermission(serverInfo?.identity) ? (
             <Link to="/admin" className="nav-item">
               <Icon name="globe" />

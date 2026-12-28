@@ -14,6 +14,7 @@ import { ArticleDocumentEditor } from '../components/ArticleDocumentEditor'
 import { WorldEntryEditor } from '../components/WorldEntryEditor'
 import { CurrencyEditor } from '../components/CurrencyEditor'
 import { ChartEntryEditor } from '../components/ChartEntryEditor'
+import { VersionBadge } from '../components/VersionBadge'
 import { Badge, Button, Input, cn } from '../components/ui'
 
 function findNodeInPages(
@@ -394,6 +395,9 @@ export function WorkEditorPage() {
           <h3 className="text-sm font-semibold">文章信息</h3>
           {activeArticle ? (
             <>
+              <div>
+                <VersionBadge />
+              </div>
               <p>
                 <span className="text-muted">类型：</span>
                 {activeArticle.kind}
