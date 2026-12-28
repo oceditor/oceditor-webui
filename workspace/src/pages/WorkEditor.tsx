@@ -14,7 +14,6 @@ import { ArticleDocumentEditor } from '../components/ArticleDocumentEditor'
 import { WorldEntryEditor } from '../components/WorldEntryEditor'
 import { CurrencyEditor } from '../components/CurrencyEditor'
 import { ChartEntryEditor } from '../components/ChartEntryEditor'
-import { ArticleConflictDialog } from '../components/ArticleConflictDialog'
 import { Badge, Button, Input, cn } from '../components/ui'
 
 function findNodeInPages(
@@ -455,7 +454,6 @@ export function WorkEditorPage() {
           </div>
         </aside>
       </div>
-      <ArticleConflictDialog />
     </div>
   )
 }

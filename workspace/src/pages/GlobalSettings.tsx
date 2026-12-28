@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAppStore, type ThemeMode } from '../app/store'
 import { getWorkspaceHost } from '../host'
-import { RepositoryError, errorMessage, type BackupList } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
+import { RepositoryError, type BackupList } from '../data/repository'
 import { formatConnectionIssue } from '../data/connectionIssue'
 import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
 import { LoginFields } from '../components/LoginFields'
@@ -132,7 +133,7 @@ export function GlobalSettingsPage() {
     try {
       setUsage(await repo.getUsage())
     } catch (error) {
-      setUsageError(errorMessage(error))
+      setUsageError(formatErrorToast(error))
     } finally {
       setUsageLoading(false)
     }
@@ -152,7 +153,7 @@ export function GlobalSettingsPage() {
     try {
       setBackups(await repo.listBackups())
     } catch (error) {
-      setBackupsError(errorMessage(error))
+      setBackupsError(formatErrorToast(error))
     } finally {
       setBackupsLoading(false)
     }
@@ -169,7 +170,7 @@ export function GlobalSettingsPage() {
       await refreshBackups()
       toast('已创建备份', 'success')
     } catch (error) {
-      toast(`备份失败：${errorMessage(error)}`, 'error')
+      toast(`备份失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setBackupBusy(null)
     }
@@ -183,7 +184,7 @@ export function GlobalSettingsPage() {
       await refreshBackups()
       toast('备份已删除', 'success')
     } catch (error) {
-      toast(`删除失败：${errorMessage(error)}`, 'error')
+      toast(`删除失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setBackupBusy(null)
     }
@@ -200,7 +201,7 @@ export function GlobalSettingsPage() {
       toast('已还原备份，请刷新页面重新载入工程', 'success')
     } catch (error) {
       if (error instanceof RepositoryError) toast(`还原失败：${error.message}`, 'error')
-      else toast(`还原失败：${errorMessage(error)}`, 'error')
+      else toast(`还原失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setBackupBusy(null)
     }
@@ -222,7 +223,7 @@ export function GlobalSettingsPage() {
       await connect(trimmed, auth)
     } catch (error) {
       const issue = useAppStore.getState().connectionIssue
-      toast(issue ? formatConnectionIssue(issue) : `连接失败：${errorMessage(error)}`, 'error')
+      toast(issue ? formatConnectionIssue(issue) : `连接失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setConnecting(false)
     }

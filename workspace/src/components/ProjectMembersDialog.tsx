@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAppStore } from '../app/store'
-import { errorMessage, type ProjectMember, type ProjectMemberCandidate } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
+import type { ProjectMember, ProjectMemberCandidate } from '../data/repository'
 import { PROJECT_ACCESS_LABELS, PROJECT_ACCESS_TONES } from '../data/members'
 import { AuditLogList } from './AuditLogList'
 import { Badge, Button, Modal, Select, Spinner, cn } from './ui'
@@ -46,7 +47,7 @@ export function ProjectMembersDialog({
         nextCandidates.some((item) => item.id === current) ? current : nextCandidates[0]?.id ?? ''
       )
     } catch (error) {
-      toast(`读取成员失败：${errorMessage(error)}`, 'error')
+      toast(`读取成员失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setLoading(false)
     }
@@ -65,7 +66,7 @@ export function ProjectMembersDialog({
       await refreshProjects()
       toast('成员已更新', 'success')
     } catch (error) {
-      toast(errorMessage(error), 'error')
+      toast(formatErrorToast(error), 'error')
     } finally {
       setBusy(null)
     }

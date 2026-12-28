@@ -44,12 +44,31 @@ import {
 } from '@oceditor/core'
 import type { Repository } from '../data/repository'
 import { useAppStore } from './store'
-import { errorMessage } from '../data/repository'
+import type { MergeSide } from './conflictMerge'
+import { formatErrorToast } from '../lib/errorText'
 import { showVersionMismatch } from './versionMismatchStore'
 import { CAPABILITY_CONTENT } from '../lib/capabilityError'
 
 export type ContentArticleKind = 'document' | 'worldEntry' | 'currency' | 'chart'
 export type ContentEntity = DocumentDoc | WorldEntry | Currency | ChartEntry
+
+/** 文章冲突向导里字段的中文名（自定义字段用项目字段定义补足）。 */
+export const ARTICLE_FIELD_LABELS: Record<string, string> = {
+  title: '标题',
+  summary: '摘要',
+  contentText: '正文',
+  bodyText: '正文',
+  description: '简介',
+  status: '状态',
+  tags: '标签',
+  parentId: '父级',
+  categoryId: '分类',
+  aliases: '别名',
+  code: '代码',
+  symbol: '符号',
+  note: '备注',
+  values: '数值'
+}
 
 export interface ContentTreePage {
   items: ContentNodeSummary[]
@@ -82,6 +101,8 @@ export interface ArticleConflictState {
   baseRevision: number
   message: string
   remoteSummary?: ContentNodeSummary
+  /** 远端最新实体（用于逐字段对比与合并）。 */
+  remoteEntity?: ContentEntity
 }
 
 export interface ContentSearchState {
@@ -129,6 +150,8 @@ interface ContentStoreState {
   discardLocalArticleChanges(): Promise<void>
   loadRemoteForConflict(kind: ContentArticleKind, id: string): Promise<void>
   saveLocalAsNewArticle(): Promise<void>
+  /** 按逐字段选择合成文章合并结果并提交。 */
+  resolveArticleConflict(choices: Record<string, MergeSide>): Promise<void>
   dismissConflict(): void
   createArticle(workId: string, targetKind: WorkTargetKind, parentId?: string | null, title?: string): Promise<void>
   createFolder(workId: string, parentId?: string | null, title?: string): Promise<void>
@@ -309,6 +332,15 @@ async function deleteDraft(repo: Repository, projectId: string, kind: string, id
   }
 }
 
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  try {
+    return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  } catch {
+    return false
+  }
+}
+
 function clearTimers(): void {
   if (draftTimer) {
     clearTimeout(draftTimer)
@@ -429,7 +461,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
         if (firstWork) await get().selectWork(firstWork.id)
       } catch (error) {
         handleContentError(error)
-        set({ status: 'error', error: errorMessage(error) })
+        set({ status: 'error', error: formatErrorToast(error) })
       }
     },
 
@@ -503,7 +535,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
               loadedAt: Date.now()
             }
           },
-          error: errorMessage(error)
+          error: formatErrorToast(error)
         }))
       }
     },
@@ -559,7 +591,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
               loading: false
             }
           },
-          error: errorMessage(error)
+          error: formatErrorToast(error)
         }))
       }
     },
@@ -666,7 +698,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
         )
       } catch (error) {
         handleContentError(error)
-        set({ error: errorMessage(error) })
+        set({ error: formatErrorToast(error) })
       }
     },
 
@@ -781,10 +813,12 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
         if (!latest) return
         if (error instanceof ContentRevisionConflictError) {
           let remoteSummary: ContentNodeSummary | undefined
+          let remoteEntity: ContentEntity | undefined
           const c = content()
           if (c && projectId) {
             try {
               const remote = await c.readArticle(projectId, active.kind, active.id)
+              remoteEntity = remote
               remoteSummary = {
                 nodeId: active.nodeId ?? '',
                 workId: get().activeWorkId ?? '',
@@ -815,13 +849,14 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
               localFields: { ...latest.dirtyFields },
               baseRevision: active.baseRevision,
               message: error.message,
-              ...(remoteSummary ? { remoteSummary } : {})
+              ...(remoteSummary ? { remoteSummary } : {}),
+              ...(remoteEntity ? { remoteEntity } : {})
             }
           })
           await get().saveDraftNow()
         } else {
           set({
-            activeArticle: { ...latest, saveState: 'error', error: errorMessage(error) }
+            activeArticle: { ...latest, saveState: 'error', error: formatErrorToast(error) }
           })
           await get().saveDraftNow()
         }
@@ -945,6 +980,126 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       set({ conflict: null })
       await get().loadChildren(activeWorkId, parentId ?? null, { force: true })
       await get().openArticle(targetKind, article.id, node.id)
+    },
+
+    async resolveArticleConflict(choices) {
+      const conflict = get().conflict
+      const active = get().activeArticle
+      const projectId = get().projectId
+      const c = content()
+      if (!conflict || !active || !projectId || !c) return
+      let remoteEntity = conflict.remoteEntity
+      if (!remoteEntity) {
+        try {
+          remoteEntity = await c.readArticle(projectId, conflict.kind, conflict.id)
+        } catch (error) {
+          set({ activeArticle: { ...active, saveState: 'error', error: formatErrorToast(error, '读取远端版本失败') } })
+          return
+        }
+      }
+      const base = active.entity as unknown as Record<string, unknown>
+      const remote = remoteEntity as unknown as Record<string, unknown>
+      const setFields: Record<string, unknown> = {}
+      for (const [key, localValue] of Object.entries(conflict.localFields)) {
+        const baseValue = base[key]
+        const remoteValue = remote[key]
+        if (sameJson(remoteValue, baseValue)) {
+          // 远端没改这个字段：直接用本地值
+          if (!sameJson(localValue, remoteValue)) setFields[key] = localValue
+          continue
+        }
+        if (sameJson(localValue, remoteValue)) continue
+        const side = choices[`article|${key}`]
+        if (!side) {
+          const label = ARTICLE_FIELD_LABELS[key] ?? key
+          set({ activeArticle: { ...active, saveState: 'error', error: `「${label}」在两侧都被修改，请选择保留本地还是远端` } })
+          return
+        }
+        if (side === 'local') setFields[key] = localValue
+      }
+      if (Object.keys(setFields).length === 0) {
+        await deleteDraft(repo(), projectId, conflict.kind, conflict.id)
+        const latest = get().activeArticle
+        set({
+          activeArticle:
+            latest && latest.id === conflict.id
+              ? {
+                  ...latest,
+                  entity: remoteEntity,
+                  baseRevision: remoteEntity.revision,
+                  dirtyFields: {},
+                  saveState: 'saved',
+                  error: undefined,
+                  needsRecovery: false
+                }
+              : latest,
+          conflict: null
+        })
+        useAppStore.getState().toast('已采用远端的版本', 'info')
+        return
+      }
+      set({ activeArticle: { ...active, saveState: 'saving', error: undefined } })
+      try {
+        const result = await patchState({
+          patches: [{ kind: conflict.kind, id: conflict.id, baseRevision: remoteEntity.revision, set: setFields }],
+          puts: [],
+          deletes: []
+        })
+        const newRevision = result.entityRevisions[`${conflict.kind}:${conflict.id}`] ?? remoteEntity.revision
+        const mergedEntity = {
+          ...remoteEntity,
+          ...setFields,
+          revision: newRevision,
+          updatedAt: result.committedAt
+        } as ContentEntity
+        await deleteDraft(repo(), projectId, conflict.kind, conflict.id)
+        const latest = get().activeArticle
+        set({
+          activeArticle:
+            latest && latest.id === conflict.id
+              ? {
+                  ...latest,
+                  entity: mergedEntity,
+                  baseRevision: newRevision,
+                  dirtyFields: {},
+                  saveState: 'saved',
+                  error: undefined,
+                  needsRecovery: false
+                }
+              : latest,
+          conflict: null
+        })
+        useAppStore.getState().toast('已按你的选择合并文章修改', 'success')
+      } catch (error) {
+        if (error instanceof ContentRevisionConflictError) {
+          try {
+            const latestRemote = await c.readArticle(projectId, conflict.kind, conflict.id)
+            const latest = get().activeArticle
+            set({
+              conflict: {
+                ...conflict,
+                remoteEntity: latestRemote,
+                baseRevision: latestRemote.revision,
+                message: '远端再次更新，请重新选择保留的内容'
+              },
+              activeArticle:
+                latest && latest.id === conflict.id
+                  ? { ...latest, saveState: 'error', error: '远端再次更新，请重新选择保留的内容' }
+                  : latest
+            })
+            useAppStore.getState().toast('远端再次更新，请重新确认要保留的内容', 'error')
+            return
+          } catch {
+            // 落到下面的通用失败提示
+          }
+        }
+        const latest = get().activeArticle
+        const message = formatErrorToast(error, '合并文章失败')
+        set({
+          activeArticle: latest && latest.id === conflict.id ? { ...latest, saveState: 'error', error: message } : latest
+        })
+        useAppStore.getState().toast(message, 'error')
+      }
     },
 
     dismissConflict() {
@@ -1440,7 +1595,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
             workScoped: Boolean(workId),
             loading: false,
             items: [],
-            error: errorMessage(error)
+            error: formatErrorToast(error)
           }
         })
       }

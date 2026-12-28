@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ChangeAction, ChangeKind, CommitRecord, EntityChangeRecord } from '@oceditor/core'
 import { useAppStore } from '../app/store'
-import { errorMessage } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
 import { formatDateTime } from '../lib/format'
 import { Badge, Button, EmptyState, Select, Spinner, cn } from '../components/ui'
 import type { CommitListItem } from '../data/repository'
@@ -134,7 +134,7 @@ export function HistoryPanel() {
       setItems(page)
       setHasMore(page.length === PAGE_SIZE)
     } catch (error) {
-      setLoadError(errorMessage(error))
+      setLoadError(formatErrorToast(error))
     } finally {
       setLoading(false)
     }
@@ -160,7 +160,7 @@ export function HistoryPanel() {
       .catch((error) => {
         if (alive) {
           setDetail(null)
-          setDetailError(errorMessage(error))
+          setDetailError(formatErrorToast(error))
         }
       })
       .finally(() => {
@@ -187,7 +187,7 @@ export function HistoryPanel() {
       })
       setHasMore(page.length === PAGE_SIZE)
     } catch (error) {
-      toast(`加载更多历史失败：${errorMessage(error)}`, 'error')
+      toast(`加载更多历史失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setLoadingMore(false)
     }
@@ -200,7 +200,7 @@ export function HistoryPanel() {
       await createBranch({ name: name.trim() })
       setBranchFilter('all')
     } catch (error) {
-      toast(`创建分支失败：${errorMessage(error)}`, 'error')
+      toast(`创建分支失败：${formatErrorToast(error)}`, 'error')
     }
   }
 
@@ -211,7 +211,7 @@ export function HistoryPanel() {
     try {
       await renameBranch(currentBranch.id, name.trim())
     } catch (error) {
-      toast(`重命名失败：${errorMessage(error)}`, 'error')
+      toast(`重命名失败：${formatErrorToast(error)}`, 'error')
     }
   }
 
@@ -222,7 +222,7 @@ export function HistoryPanel() {
       await deleteBranch(currentBranch.id)
       setBranchFilter('all')
     } catch (error) {
-      toast(`删除分支失败：${errorMessage(error)}`, 'error')
+      toast(`删除分支失败：${formatErrorToast(error)}`, 'error')
     }
   }
 
@@ -232,7 +232,7 @@ export function HistoryPanel() {
       await switchBranch(branchId)
       setBranchFilter('all')
     } catch (error) {
-      toast(`切换分支失败：${errorMessage(error)}`, 'error')
+      toast(`切换分支失败：${formatErrorToast(error)}`, 'error')
     }
   }
 

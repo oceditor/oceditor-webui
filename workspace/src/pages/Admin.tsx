@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { MaintenanceRepairResult, MaintenanceReportResult } from '@oceditor/core'
 import { useAppStore } from '../app/store'
-import { errorMessage, type BackupList } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
+import type { BackupList } from '../data/repository'
 import {
   ADMIN_PERMISSION_GROUPS,
   hasAnyAdminPermission,
@@ -220,7 +221,7 @@ export function AdminPage() {
         setLoadedTab(target)
       } catch (error) {
         if (isUnsupportedCapabilityError(error)) showVersionMismatch(CAPABILITY_ACL)
-        else toast(errorMessage(error), 'error')
+        else toast(formatErrorToast(error), 'error')
       } finally {
         setRefreshing(false)
       }
@@ -250,7 +251,7 @@ export function AdminPage() {
       if (successMessage) toast(successMessage, 'success')
     } catch (error) {
       if (isUnsupportedCapabilityError(error)) showVersionMismatch(CAPABILITY_ACL)
-      else toast(errorMessage(error), 'error')
+      else toast(formatErrorToast(error), 'error')
     } finally {
       setBusy(null)
     }

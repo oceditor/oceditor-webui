@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toOce, type Entities, type Project, type SnapshotKind, type SnapshotMeta } from '@oceditor/core'
 import { useAppStore } from '../app/store'
-import { errorMessage } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
 import { downloadBlob } from '../lib/download'
 import { formatBytes, formatDateTime } from '../lib/format'
 import { Badge, Button, EmptyState, Field, Input, Modal, PageHeader, Spinner, cn } from '../components/ui'
@@ -174,7 +174,7 @@ export function VersionsPage() {
       const items = await listSnapshots()
       setSnapshots([...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
     } catch (error) {
-      setLoadError(errorMessage(error))
+      setLoadError(formatErrorToast(error))
     } finally {
       setLoading(false)
     }
@@ -200,7 +200,7 @@ export function VersionsPage() {
       .catch((error) => {
         if (alive) {
           setSnapshotProject(null)
-          setReadError(errorMessage(error))
+          setReadError(formatErrorToast(error))
         }
       })
       .finally(() => {
@@ -225,7 +225,7 @@ export function VersionsPage() {
       toast(`已创建快照（revision ${meta.revision}）`, 'success')
       await reload()
     } catch (error) {
-      toast(`创建快照失败：${errorMessage(error)}`, 'error')
+      toast(`创建快照失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setCreating(false)
     }
@@ -242,7 +242,7 @@ export function VersionsPage() {
       setSnapshotProject(null)
       await reload()
     } catch (error) {
-      toast(`回滚失败：${errorMessage(error)}`, 'error')
+      toast(`回滚失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setRestoring(false)
     }
@@ -258,7 +258,7 @@ export function VersionsPage() {
       )
       toast('快照已导出为 .oce（不含资产）', 'success')
     } catch (error) {
-      toast(`导出快照失败：${errorMessage(error)}`, 'error')
+      toast(`导出快照失败：${formatErrorToast(error)}`, 'error')
     }
   }
 

@@ -20,7 +20,7 @@ import { useAssetUrl } from '../lib/hooks'
 import { useSelection } from '../lib/useSelection'
 import { BatchBar } from '../components/BatchBar'
 import { MapBackdrop, mapBackdropMode } from '../components/MapBackdrop'
-import { errorMessage } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
 import {
   Button,
   Checkbox,
@@ -410,7 +410,7 @@ function MapEditorView({ project, map, pid }: { project: Project; map: MapDoc; p
       applyImage(asset)
       toast('底图已更新', 'success')
     } catch (error) {
-      toast(`上传失败：${errorMessage(error)}`, 'error')
+      toast(`上传失败：${formatErrorToast(error)}`, 'error')
     }
   }
 

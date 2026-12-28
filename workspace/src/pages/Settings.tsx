@@ -10,7 +10,8 @@ import {
   type RelationType
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
-import { errorMessage, type ExportFormat } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
+import type { ExportFormat } from '../data/repository'
 import {
   Badge,
   Button,
@@ -226,7 +227,7 @@ export function ProjectSettingsPage() {
       await updateProjectMeta({ name, description: metaDescription })
       toast('基本信息已保存', 'success')
     } catch (error) {
-      toast(`保存失败：${errorMessage(error)}`, 'error')
+      toast(`保存失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setMetaSaving(false)
     }
@@ -290,7 +291,7 @@ export function ProjectSettingsPage() {
       setFieldOpen(false)
       toast(fieldEditingId ? '字段已更新' : '字段已新增', 'success')
     } catch (error) {
-      toast(`保存字段失败：${errorMessage(error)}`, 'error')
+      toast(`保存字段失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setFieldSaving(false)
     }
@@ -326,7 +327,7 @@ export function ProjectSettingsPage() {
     try {
       await updateSettings({ fieldDefs: next })
     } catch (error) {
-      toast(`调整顺序失败：${errorMessage(error)}`, 'error')
+      toast(`调整顺序失败：${formatErrorToast(error)}`, 'error')
     }
   }
 
@@ -375,7 +376,7 @@ export function ProjectSettingsPage() {
       setCategoryOpen(false)
       toast(categoryEditingId ? '分类已更新' : '分类已新增', 'success')
     } catch (error) {
-      toast(`保存分类失败：${errorMessage(error)}`, 'error')
+      toast(`保存分类失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setCategorySaving(false)
     }
@@ -448,7 +449,7 @@ export function ProjectSettingsPage() {
       setRelationOpen(false)
       toast(relationEditingId ? '关系类型已更新' : '关系类型已新增', 'success')
     } catch (error) {
-      toast(`保存关系类型失败：${errorMessage(error)}`, 'error')
+      toast(`保存关系类型失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setRelationSaving(false)
     }
@@ -534,7 +535,7 @@ export function ProjectSettingsPage() {
       setEraOpen(false)
       toast(eraEditingId ? '纪年已更新' : '纪年已新增', 'success')
     } catch (error) {
-      toast(`保存纪年失败：${errorMessage(error)}`, 'error')
+      toast(`保存纪年失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setEraSaving(false)
     }
@@ -561,7 +562,7 @@ export function ProjectSettingsPage() {
       toast(current.success, 'success')
       setConfirm(null)
     } catch (error) {
-      toast(`操作失败：${errorMessage(error)}`, 'error')
+      toast(`操作失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setConfirmBusy(false)
     }
@@ -572,7 +573,7 @@ export function ProjectSettingsPage() {
     try {
       await exportProject(format)
     } catch (error) {
-      toast(`导出失败：${errorMessage(error)}`, 'error')
+      toast(`导出失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setExporting(null)
     }
@@ -590,7 +591,7 @@ export function ProjectSettingsPage() {
       setImportOverwrite(false)
       setImportInputKey((value) => value + 1)
     } catch (error) {
-      toast(`导入失败：${errorMessage(error)}`, 'error')
+      toast(`导入失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setImporting(false)
     }
@@ -606,7 +607,7 @@ export function ProjectSettingsPage() {
       await deleteProject(currentProject.id)
       navigate('/')
     } catch (error) {
-      toast(`删除失败：${errorMessage(error)}`, 'error')
+      toast(`删除失败：${formatErrorToast(error)}`, 'error')
       setDeleting(false)
     }
   }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { cycleTheme, THEME_LABELS, useAppStore } from '../app/store'
 import { getWorkspaceHost } from '../host'
-import { errorMessage } from '../data/repository'
+import { formatErrorToast } from '../lib/errorText'
 import { formatConnectionIssue } from '../data/connectionIssue'
 import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
 import { LoginFields } from '../components/LoginFields'
@@ -79,7 +79,7 @@ export function WelcomePage() {
       setDescription('')
       open(meta.id)
     } catch (error) {
-      toast(`创建失败：${errorMessage(error)}`, 'error')
+      toast(`创建失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setCreating(false)
     }
@@ -90,7 +90,7 @@ export function WelcomePage() {
       const meta = await importProject(file, false)
       open(meta.id)
     } catch (error) {
-      const message = errorMessage(error)
+      const message = formatErrorToast(error)
       if (message.includes('已存在')) {
         const overwrite = window.confirm(`${message}\n\n是否覆盖导入？该工程当前数据将被替换。`)
         if (overwrite) {
@@ -98,7 +98,7 @@ export function WelcomePage() {
             const meta = await importProject(file, true)
             open(meta.id)
           } catch (retryError) {
-            toast(`导入失败：${errorMessage(retryError)}`, 'error')
+            toast(`导入失败：${formatErrorToast(retryError)}`, 'error')
           }
         }
         return
@@ -121,7 +121,7 @@ export function WelcomePage() {
       await connect(url.trim(), auth)
     } catch (error) {
       const issue = useAppStore.getState().connectionIssue
-      toast(issue ? formatConnectionIssue(issue) : `连接失败：${errorMessage(error)}`, 'error')
+      toast(issue ? formatConnectionIssue(issue) : `连接失败：${formatErrorToast(error)}`, 'error')
     } finally {
       setConnecting(false)
     }

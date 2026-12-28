@@ -39,6 +39,14 @@ import {
   type SnapshotMeta
 } from '@oceditor/core'
 import {
+  applyConflictChoices,
+  buildConflictPlan,
+  choiceKey,
+  type ConflictPlan,
+  type MergeSide
+} from './conflictMerge'
+import { describeError, formatErrorToast } from '../lib/errorText'
+import {
   DraftStore,
   draftKey,
   hasDraftPending,
@@ -98,6 +106,12 @@ export interface SyncSettings {
 export interface ConflictInfo {
   localRevision: number
   remoteRevision: number
+  /** 远端最新工程快照（用于三方对比与合并）。 */
+  remoteProject?: Project
+  /** 逐字段对比清单。 */
+  plan?: ConflictPlan
+  /** 拉取远端快照失败时的可读原因。 */
+  remoteLoadError?: string
 }
 
 export interface Toast {
@@ -177,6 +191,10 @@ interface AppState {
   reloadProject(): Promise<void>
   discardDraft(): Promise<void>
   resolveConflict(strategy: 'remote' | 'local'): Promise<void>
+  /** 按逐字段选择合成合并结果并推送。 */
+  applyConflictResolution(choices: Record<string, MergeSide>): Promise<void>
+  /** 重新拉取远端快照并重建对比清单。 */
+  retryConflict(): Promise<void>
   dismissConflict(): void
   setSyncSettings(patch: Partial<SyncSettings>): void
 
@@ -700,6 +718,25 @@ export const useAppStore = create<AppState>((set, get) => {
     scheduleAutoPush()
   }
 
+  /** 冲突时拉取远端最新工程并生成逐字段对比清单。 */
+  const loadConflictInfo = async (
+    localProject: Project,
+    localRevision: number,
+    remoteRevision: number
+  ): Promise<ConflictInfo> => {
+    try {
+      const remoteProject = await get().repo.loadMetadataProject(localProject.id)
+      const plan = buildConflictPlan(localProject, remoteProject, collectChanges(localProject), localProject.settings)
+      return { localRevision, remoteRevision, remoteProject, plan }
+    } catch (error) {
+      return {
+        localRevision,
+        remoteRevision,
+        remoteLoadError: describeError(error).title
+      }
+    }
+  }
+
   const performCommit = async (
     source: CommitInput['source'],
     options: { forceRevision?: number } = {}
@@ -810,23 +847,28 @@ export const useAppStore = create<AppState>((set, get) => {
       restorePending(snapshot)
       const conflict = error instanceof RevisionConflictError
       if (conflict && connection.mode === 'remote') {
+        const localRevision = draftBaseRevision ?? project.revision
         set({
           saveState: 'saved',
           saveError: null,
           syncState: 'conflict',
-          conflict: { localRevision: draftBaseRevision ?? project.revision, remoteRevision: error.actual },
+          conflict: { localRevision, remoteRevision: error.actual },
           pendingCount: pendingCount()
         })
+        const info = await loadConflictInfo(project, localRevision, error.actual)
+        if (get().project?.id === project.id && get().conflict?.remoteRevision === error.actual) {
+          set({ conflict: info })
+        }
         return 'conflict'
       }
       const offline = error instanceof RepositoryError && error.code === 'network_error'
       set({
         saveState: connection.mode === 'local' ? 'error' : 'saved',
-        saveError: connection.mode === 'local' ? `保存失败：${errorMessage(error)}` : null,
+        saveError: connection.mode === 'local' ? formatErrorToast(error, '保存失败') : null,
         syncState: offline ? 'offline' : 'error',
         pendingCount: pendingCount()
       })
-      if (connection.mode === 'local') get().toast(`保存失败：${errorMessage(error)}`, 'error')
+      if (connection.mode === 'local') get().toast(formatErrorToast(error, '保存失败'), 'error')
       return offline ? 'offline' : 'error'
     }
   }
@@ -1104,7 +1146,7 @@ export const useAppStore = create<AppState>((set, get) => {
         set({ projects, projectsLoading: false })
       } catch (error) {
         set({ projectsLoading: false })
-        get().toast(`读取工程列表失败：${errorMessage(error)}`, 'error')
+        get().toast(formatErrorToast(error, '读取工程列表失败'), 'error')
       }
     },
 
@@ -1151,7 +1193,7 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         set({ trashedProjects: sortProjects(await get().repo.listTrashedProjects()) })
       } catch (error) {
-        get().toast(`读取工程回收站失败：${errorMessage(error)}`, 'error')
+        get().toast(formatErrorToast(error, '读取工程回收站失败'), 'error')
       }
     },
 
@@ -1197,7 +1239,12 @@ export const useAppStore = create<AppState>((set, get) => {
               syncState = 'pending'
             } else {
               syncState = 'conflict'
-              conflict = { localRevision: draft.baseRevision, remoteRevision: loaded.revision }
+              conflict = {
+                localRevision: draft.baseRevision,
+                remoteRevision: loaded.revision,
+                remoteProject: loaded,
+                plan: buildConflictPlan(project, loaded, accumulatedChanges, project.settings)
+              }
             }
           }
           commitsSinceSnapshot = 0
@@ -1228,7 +1275,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       } catch (error) {
         set({ projectLoading: false })
-        get().toast(`打开工程失败：${errorMessage(error)}`, 'error')
+        get().toast(formatErrorToast(error, '打开工程失败'), 'error')
         throw error
       }
     },
@@ -1428,8 +1475,8 @@ export const useAppStore = create<AppState>((set, get) => {
         })
         get().toast('已切换分支', 'success')
       } catch (error) {
-        set({ saveState: 'error', saveError: `切换分支失败：${errorMessage(error)}` })
-        get().toast(`切换分支失败：${errorMessage(error)}`, 'error')
+        set({ saveState: 'error', saveError: formatErrorToast(error, '切换分支失败') })
+        get().toast(formatErrorToast(error, '切换分支失败'), 'error')
       }
     },
 
@@ -1500,8 +1547,8 @@ export const useAppStore = create<AppState>((set, get) => {
           syncState: get().conflict ? 'conflict' : 'pending'
         })
       } catch (error) {
-        set({ saveState: 'error', saveError: `本机草稿保存失败：${errorMessage(error)}` })
-        get().toast(`本机草稿保存失败：${errorMessage(error)}`, 'error')
+        set({ saveState: 'error', saveError: formatErrorToast(error, '本机草稿保存失败') })
+        get().toast(formatErrorToast(error, '本机草稿保存失败'), 'error')
       }
     },
 
@@ -1589,14 +1636,73 @@ export const useAppStore = create<AppState>((set, get) => {
         get().toast('已以服务器为准，本地草稿已导出备份', 'info')
         return
       }
-      set({ syncState: 'pushing' })
+      const plan = conflict.plan
+      if (!plan || !conflict.remoteProject) {
+        // 没有远端对比清单时退回整体覆盖
+        set({ syncState: 'pushing' })
+        const outcome = await performCommit('manual-push', { forceRevision: conflict.remoteRevision })
+        if (outcome === 'ok') {
+          set({ conflict: null, syncState: 'synced' })
+          get().toast('已用本地内容覆盖服务器', 'success')
+        } else if (outcome === 'conflict') {
+          get().toast('服务器再次发生变化，请重新选择', 'error')
+        }
+        return
+      }
+      const choices: Record<string, MergeSide> = {}
+      for (const item of plan.items) {
+        for (const field of item.fields) choices[choiceKey(item.id, field.path)] = 'local'
+      }
+      await get().applyConflictResolution(choices)
+    },
+
+    async applyConflictResolution(choices) {
+      const project = get().project
+      const conflict = get().conflict
+      if (!project || !conflict || !conflict.remoteProject || !conflict.plan) return
+      let resolution
+      try {
+        resolution = applyConflictChoices(conflict.remoteProject, project, conflict.plan, choices)
+      } catch (error) {
+        get().toast(describeError(error).title, 'error')
+        return
+      }
+      pendingPuts = new Map(resolution.puts.map((put) => [`${put.kind}:${put.entity.id}`, put] as const))
+      pendingDeletes = new Map(resolution.deletes.map((item) => [`${item.kind}:${item.id}`, item] as const))
+      pendingSettings = resolution.settings ?? null
+      pendingProject = resolution.projectMeta ?? null
+      entityDiff.clear()
+      settingsBefore = null
+      projectMetaBefore = null
+      accumulatedChanges = resolution.changes
+      draftBaseRevision = conflict.remoteRevision
+      if (!hasPending()) {
+        // 全部采用远端：本机状态直接对齐远端合并结果
+        set({ project: resolution.project, conflict: null, syncState: 'synced', pendingCount: 0 })
+        get().toast('已采用服务器版本', 'info')
+        return
+      }
+      set({
+        project: resolution.project,
+        pendingCount: pendingCount(),
+        syncState: 'pushing',
+        saveState: 'dirty'
+      })
       const outcome = await performCommit('manual-push', { forceRevision: conflict.remoteRevision })
       if (outcome === 'ok') {
         set({ conflict: null, syncState: 'synced' })
-        get().toast('已用本地内容覆盖服务器', 'success')
+        get().toast('已按你的选择合并并推送到服务器', 'success')
       } else if (outcome === 'conflict') {
-        get().toast('服务器再次发生变化，请重新选择', 'error')
+        get().toast('服务器又发生了变化，请重新确认要保留的内容', 'error')
       }
+    },
+
+    async retryConflict() {
+      const project = get().project
+      const conflict = get().conflict
+      if (!project || !conflict) return
+      const info = await loadConflictInfo(project, conflict.localRevision, conflict.remoteRevision)
+      set({ conflict: info })
     },
 
     dismissConflict() {
