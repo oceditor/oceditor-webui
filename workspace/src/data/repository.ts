@@ -81,6 +81,34 @@ export interface AuditApi {
   listForProject?(projectId: string, filters?: AuditFilters): Promise<AuditPage>
 }
 
+/** 服务端运行日志条目（admin.logs.list 返回）。 */
+export interface ServerLogEntry {
+  seq: number
+  at: string
+  level: 'debug' | 'info' | 'warn' | 'error'
+  source: string
+  message: string
+}
+
+export interface ServerLogFilters {
+  limit?: number
+  level?: 'debug' | 'info' | 'warn' | 'error'
+  source?: string
+  text?: string
+  afterSeq?: number
+  beforeSeq?: number
+}
+
+export interface ServerLogPage {
+  logs: ServerLogEntry[]
+  hasMore: boolean
+}
+
+/** 服务端运行日志查询：需要 server.logs.read 权限；旧服务端不提供时返回 unknown_op。 */
+export interface ServerLogsApi {
+  list(filters?: ServerLogFilters): Promise<ServerLogPage>
+}
+
 /** 登录后的身份与权限标识（由 auth.login / auth.whoami 返回）。 */
 export interface AuthIdentity {
   userId: string
@@ -166,6 +194,8 @@ export interface BackupList {
   readonly members?: ProjectMembersApi
   /** 远程数据源提供审计日志查询；本地模式不提供。 */
   readonly audit?: AuditApi
+  /** 远程数据源提供运行日志查询；本地模式不提供。 */
+  readonly logs?: ServerLogsApi
   /** 按需内容接口（作品/文章树/货币/五维图）。旧服务端可能不支持。 */
   readonly content?: ContentStore
   /** 旧页面懒加载：文章正文占位、结构化实体完整。 */

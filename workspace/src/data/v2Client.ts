@@ -28,6 +28,7 @@ import {
 import { normalizeAuth } from './connectionAuth'
 import { probeServer, CLOSE_CODE_MESSAGES, codeFromCloseCode, type ServerProbe } from './connectionIssue'
 import { CLIENT_VERSION } from '../lib/appVersion'
+import { logDebug, logInfo, logWarn } from '../log/logger'
 import type { DownloadedFile, RpcClient, RpcClientOptions } from './wsClient'
 
 type V2Frame = Parameters<typeof protocolV2.encodeFrame>[0]
@@ -754,6 +755,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
       expectedEpoch = null
       lastBye = null
       lastErrorCode = undefined
+      logInfo('net', '正在连接 v2 服务端', { url: wsUrl })
 
       const finish = (fn: () => void): void => {
         if (settled) return
@@ -913,8 +915,10 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
           finish(() => reject(buildError()))
         }
 
-        if (typeof console !== 'undefined' && !closedByUser) {
-          console.warn('[oceditor] v2 连接关闭', { url: wsUrl, closeCode, code })
+        if (!closedByUser) {
+          logWarn('net', `v2 连接关闭（code=${code ?? 'unknown'} closeCode=${closeCode ?? '-'}）`, { url: wsUrl })
+        } else {
+          logInfo('net', 'v2 连接已主动关闭', { url: wsUrl })
         }
         handleClose()
       }
@@ -1030,6 +1034,7 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   async function call<T>(op: string, payload?: unknown): Promise<T> {
     await ensureConnected()
     const reqId = ++counter
+    const startedAt = Date.now()
     const promise = new Promise<T>((resolve, reject) => {
       requestEntry(reqId, 'call', REQUEST_TIMEOUT, resolve as (value: unknown) => void, reject)
     })
@@ -1043,9 +1048,21 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
       })
     } catch (error) {
       pending.delete(reqId)
+      logWarn('net', `发送请求失败 op=${op}：${error instanceof Error ? error.message : String(error)}`)
       throw error
     }
-    return promise
+    try {
+      const result = await promise
+      logDebug('rpc', `调用 ${op} 成功，耗时 ${Date.now() - startedAt}ms`, { op, reqId })
+      return result
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code
+      logWarn('net', `调用 ${op} 失败（${code ?? 'error'}）：${error instanceof Error ? error.message : String(error)}`, {
+        op,
+        reqId
+      })
+      throw error
+    }
   }
 
   async function upload<T>(

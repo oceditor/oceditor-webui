@@ -67,6 +67,8 @@ import {
 } from './admin'
 import type { MaintenanceRepairResult, MaintenanceReportResult } from '@oceditor/core'
 import { capabilityForOp, isUnsupportedCapabilityError } from '../lib/capabilityError'
+import { parseServerLogPage } from '../log/serverLogs'
+import type { ServerLogsApi } from './repository'
 import { showVersionMismatch } from '../app/versionMismatchStore'
 
 function compact(input: Record<string, unknown>): Record<string, unknown> {
@@ -93,12 +95,9 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
    * 所有 op 统一从这里过：服务端返回 unknown_op / not_implemented 时弹出「版本不匹配」对话框，
    * 能力名称集中由 capabilityForOp 映射，再把原始错误抛回调用方。
    */
-  const callOp = async <T = unknown>(
-    op: Parameters<RpcClient['call']>[0],
-    payload?: unknown
-  ): Promise<T> => {
+  const callOp = async <T = unknown>(op: string, payload?: unknown): Promise<T> => {
     try {
-      return await client.call<T>(op, payload)
+      return await client.call<T>(op as Parameters<RpcClient['call']>[0], payload)
     } catch (error) {
       if (isUnsupportedCapabilityError(error)) showVersionMismatch(capabilityForOp(op))
       throw error
@@ -237,6 +236,11 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
       )
   }
 
+  const logs: ServerLogsApi = {
+    list: async (filters) =>
+      parseServerLogPage(await callOp('admin.logs.list', compact({ ...(filters ?? {}) })))
+  }
+
   const wrapContentError = (error: unknown): never => {
     if (error instanceof RepositoryError) {
       const message = error.message || ''
@@ -368,6 +372,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     admin,
     members,
     audit,
+    logs,
     content,
 
     async listProjects() {

@@ -48,6 +48,7 @@ import {
 import { describeError, formatErrorToast } from '../lib/errorText'
 import { publishSaveConflict, publishSaveFailure } from './problemPublishers'
 import { useProblemsStore } from './problemsStore'
+import { logDebug, logError, logInfo, logWarn } from '../log/logger'
 import {
   DraftStore,
   draftKey,
@@ -747,6 +748,7 @@ export const useAppStore = create<AppState>((set, get) => {
     source: CommitInput['source'],
     options: { forceRevision?: number } = {}
   ): Promise<'ok' | 'conflict' | 'offline' | 'error'> => {
+    const requestStartedAt = Date.now()
     const project = get().project
     if (!project) return 'error'
     if (get().projectAccess === 'read') {
@@ -815,6 +817,10 @@ export const useAppStore = create<AppState>((set, get) => {
           ? { ...current, revision: result.revision, updatedAt: result.committedAt }
           : current
       draftBaseRevision = result.revision
+      logInfo(
+        'store',
+        `已${source === 'manual-push' || source === 'auto-push' ? '推送' : '保存'}到数据源（变更 ${changes.length} 项，revision=${result.revision}，耗时=${Date.now() - requestStartedAt}ms）`
+      )
       clearDiffAccumulators()
       if (connection.mode === 'remote') {
         await draftStore.delete(draftKey('remote', connection.url, project.id)).catch(() => undefined)
@@ -866,6 +872,9 @@ export const useAppStore = create<AppState>((set, get) => {
           lastConflict: placeholder,
           pendingCount: pendingCount()
         })
+        logWarn('store', `推送冲突：本地基线与服务器不一致（本地 ${localRevision}，服务器 ${error.actual}）`, {
+          projectId: project.id
+        })
         publishSaveConflict(project.id, placeholder)
         const info = await loadConflictInfo(project, localRevision, error.actual)
         if (get().project?.id === project.id && get().conflict?.remoteRevision === error.actual) {
@@ -883,6 +892,7 @@ export const useAppStore = create<AppState>((set, get) => {
       })
       if (connection.mode === 'local') get().toast(formatErrorToast(error, '保存失败'), 'error')
       if (connection.mode === 'local') publishSaveFailure(project.id, formatErrorToast(error, '保存失败'))
+      logError('store', `保存失败：${formatErrorToast(error)}`, { projectId: project.id, offline })
       return offline ? 'offline' : 'error'
     }
   }
@@ -1101,6 +1111,7 @@ export const useAppStore = create<AppState>((set, get) => {
         authNotice: null
       })
       await get().refreshProjects()
+      logInfo('user', `已连接服务器 ${info.url}（服务端 v${info.version}，协议 ${info.protocol ?? 'auto'}）`)
       get().toast(`已连接 ${info.url}（v${info.version}）`, 'success')
     },
 
@@ -1286,6 +1297,12 @@ export const useAppStore = create<AppState>((set, get) => {
         })
         publishSaveConflict(id, conflict)
         publishSaveFailure(id, null)
+        logInfo('user', `打开工程「${project.name}」`, {
+          projectId: id,
+          mode: connection.mode,
+          pending: pendingCount(),
+          conflict: Boolean(conflict)
+        })
         if (project.settings.autoPurgeTrash) {
           const expired = purgeCandidates(project, retentionDaysOf(project))
           for (const item of expired) get().purgeEntity(item.kind, item.id)
@@ -1601,6 +1618,7 @@ export const useAppStore = create<AppState>((set, get) => {
           // 草稿写失败不影响后续推送，推送成功后会再次清理
         }
         set({ syncState: 'pushing' })
+        logInfo('user', `开始推送（${source === 'manual-push' ? '手动' : '自动'}，待推送 ${get().pendingCount} 项）`)
         const outcome = await performCommit(source)
         if (outcome === 'conflict') {
           get().toast('服务器内容已被其他窗口修改，请解决冲突后重试', 'error')
@@ -1853,6 +1871,8 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     toast(text, tone = 'info') {
+      if (tone === 'error') logError('ui', text)
+      else logInfo('ui', text)
       const id = ++toastSeq
       set({ toasts: [...get().toasts, { id, text, tone }] })
       setTimeout(() => get().dismissToast(id), tone === 'error' ? 8000 : 4000)

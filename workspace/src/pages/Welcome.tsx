@@ -404,7 +404,7 @@ export function WelcomePage() {
               <li>· 确认服务已启动，终端会打印监听地址、WebSocket 路径与鉴权模式。</li>
               <li>· 远程访问需要在服务端加 --token 并允许来源。</li>
               <li>· GitHub Pages 版本只能连接允许跨域的 server。</li>
-              <li>· 仍失败时查看服务端日志中的 CORS 与 401 记录。</li>
+              <li>· 仍失败时打开「日志」页查看本机与服务端记录，调试模式可展开全部细节。</li>
             </ul>
           </div>
         </aside>

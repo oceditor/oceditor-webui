@@ -20,6 +20,7 @@ import { inspectChannel } from './transportSecurity'
 import { normalizeAuth, isAuthReady, type ConnectionAuth } from './connectionAuth'
 import { backoffDelay, decideRetry, DEFAULT_BACKOFF } from './reconnect'
 import { CLIENT_VERSION } from '../lib/appVersion'
+import { logWarn } from '../log/logger'
 
 const HANDSHAKE_TIMEOUT = 10_000
 const REQUEST_TIMEOUT = 30_000
@@ -385,11 +386,9 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
             )
           )
         })
-        if (typeof console !== 'undefined' && !closedByUser) {
-          console.warn('[oceditor] v1 连接关闭', {
-            url: wsUrl,
-            closeCode: lastCloseCode,
-            code: lastErrorCode
+        if (!closedByUser) {
+          logWarn('net', `v1 连接关闭（code=${lastErrorCode ?? 'unknown'} closeCode=${lastCloseCode ?? '-'}）`, {
+            url: wsUrl
           })
         }
         handleClose()

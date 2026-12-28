@@ -5,6 +5,7 @@ import { confirmDialog } from '../app/dialogStore'
 import { getWorkspaceHost } from '../host'
 import { formatErrorToast } from '../lib/errorText'
 import { CLIENT_VERSION } from '../lib/appVersion'
+import { setLogLevel, useLogLevel, type LogLevel } from '../log/logger'
 import { RepositoryError, type BackupList } from '../data/repository'
 import { formatConnectionIssue } from '../data/connectionIssue'
 import { ConnectionIssuePanel } from '../components/ConnectionIssuePanel'
@@ -20,6 +21,7 @@ import {
   Icon,
   Input,
   PageHeader,
+  Select,
   Spinner,
   cn
 } from '../components/ui'
@@ -71,6 +73,7 @@ function formatUptime(seconds: number): string {
 }
 
 export function GlobalSettingsPage() {
+  const logLevel = useLogLevel()
   const host = getWorkspaceHost()
   const connection = useAppStore((state) => state.connection)
   const serverInfo = useAppStore((state) => state.serverInfo)
@@ -341,6 +344,34 @@ export function GlobalSettingsPage() {
                 {serverInfo ? `v${serverInfo.version}` : connection.mode === 'remote' ? '未获取' : '本地模式'}
               </span>
             </div>
+
+            <section className="space-y-2 rounded-xl border border-line px-3 py-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="section-title text-sm">诊断与日志</span>
+                <Link to="/logs">
+                  <Button size="sm" variant="primary">
+                    打开日志页
+                  </Button>
+                </Link>
+              </div>
+              <p className="leading-relaxed text-muted">
+                本机日志只保存在内存（最多 2000 条，刷新即清空）；服务端日志按天写入 &lt;data-dir&gt;/logs，级别由服务端
+                config.yml 的 log-level 决定（需重启服务端生效）。开启调试模式后本机会输出帧、握手与请求等更多细节。
+              </p>
+              <label className="flex items-center gap-2 text-muted">
+                <span>本机日志级别</span>
+                <Select
+                  value={logLevel}
+                  onChange={(event) => setLogLevel(event.target.value as LogLevel)}
+                  className="w-28"
+                >
+                  <option value="debug">debug</option>
+                  <option value="info">info</option>
+                  <option value="warn">warn</option>
+                  <option value="error">error</option>
+                </Select>
+              </label>
+            </section>
 
             {serverInfo ? (
               <dl className="grid grid-cols-2 gap-2 rounded-xl border border-line px-3 py-3 text-xs">

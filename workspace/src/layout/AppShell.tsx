@@ -334,6 +334,10 @@ export function AppShell() {
             <Icon name="settings" />
             全局设置
           </Link>
+          <Link to="/logs" className="nav-item">
+            <Icon name="list" />
+            日志
+          </Link>
         </div>
       </aside>
 

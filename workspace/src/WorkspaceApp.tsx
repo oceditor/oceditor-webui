@@ -5,6 +5,8 @@ import { useContentStore } from './app/contentStore'
 import { AppShell } from './layout/AppShell'
 import { VersionMismatchDialog } from './components/VersionMismatchDialog'
 import { DialogHost } from './components/DialogHost'
+import { LogErrorBoundary } from './log/LogErrorBoundary'
+import { installGlobalErrorCapture } from './log/logger'
 import { Spinner } from './components/ui'
 
 const WelcomePage = lazy(() => import('./pages/Welcome').then((module) => ({ default: module.WelcomePage })))
@@ -32,6 +34,7 @@ const GlobalSettingsPage = lazy(() =>
   import('./pages/GlobalSettings').then((module) => ({ default: module.GlobalSettingsPage }))
 )
 const ProblemsPage = lazy(() => import('./pages/Problems').then((module) => ({ default: module.ProblemsPage })))
+const LogsPage = lazy(() => import('./pages/Logs').then((module) => ({ default: module.LogsPage })))
 const ModTabPage = lazy(() => import('./pages/ModTab').then((module) => ({ default: module.ModTabPage })))
 const AdminPage = lazy(() => import('./pages/Admin').then((module) => ({ default: module.AdminPage })))
 
@@ -67,6 +70,7 @@ export function WorkspaceApp() {
   const ready = useAppStore((state) => state.ready)
 
   useEffect(() => {
+    installGlobalErrorCapture()
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       const state = useAppStore.getState()
       const content = useContentStore.getState()
@@ -94,9 +98,11 @@ export function WorkspaceApp() {
   return (
     <HashRouter>
       <Suspense fallback={<Spinner />}>
+        <LogErrorBoundary>
         <Routes>
           <Route path="/" element={<WelcomePage />} />
           <Route path="/settings" element={<GlobalSettingsPage />} />
+          <Route path="/logs" element={<LogsPage />} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/p/:pid" element={<AppShell />}>
             <Route index element={<Navigate to="overview" replace />} />
@@ -127,6 +133,7 @@ export function WorkspaceApp() {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </LogErrorBoundary>
         <VersionMismatchDialog />
         <DialogHost />
       </Suspense>
