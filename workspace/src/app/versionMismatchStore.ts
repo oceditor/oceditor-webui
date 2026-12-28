@@ -11,7 +11,7 @@ interface VersionMismatchState {
 export const useVersionMismatchStore = create<VersionMismatchState>((set) => ({
   open: false,
   capability: '',
-  show: (capability) => set({ open: true, capability }),
+  show: (capability) => set((state) => (state.open && state.capability === capability ? state : { open: true, capability })),
   hide: () => set({ open: false })
 }))
 

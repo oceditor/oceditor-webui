@@ -52,7 +52,7 @@ import {
   parseProjectMemberCandidates,
   parseProjectMembers
 } from './members'
-import { createRpcClient, type WireProtocol } from './wsClient'
+import { createRpcClient, type RpcClient, type WireProtocol } from './wsClient'
 import { formatEndpoint, parseEndpoint } from './endpoint'
 import type { ConnectionAuth } from './connectionAuth'
 import {
@@ -66,6 +66,8 @@ import {
   type AdminApi
 } from './admin'
 import type { MaintenanceRepairResult, MaintenanceReportResult } from '@oceditor/core'
+import { capabilityForOp, isUnsupportedCapabilityError } from '../lib/capabilityError'
+import { showVersionMismatch } from '../app/versionMismatchStore'
 
 function compact(input: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {}
@@ -87,89 +89,104 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
   const target = parseEndpoint(options.baseUrl)
   const baseUrl = formatEndpoint(target)
   const client = createRpcClient({ baseUrl, auth: options.auth, protocol: options.protocol })
+  /**
+   * 所有 op 统一从这里过：服务端返回 unknown_op / not_implemented 时弹出「版本不匹配」对话框，
+   * 能力名称集中由 capabilityForOp 映射，再把原始错误抛回调用方。
+   */
+  const callOp = async <T = unknown>(
+    op: Parameters<RpcClient['call']>[0],
+    payload?: unknown
+  ): Promise<T> => {
+    try {
+      return await client.call<T>(op, payload)
+    } catch (error) {
+      if (isUnsupportedCapabilityError(error)) showVersionMismatch(capabilityForOp(op))
+      throw error
+    }
+  }
   const objectUrls = new Map<string, string>()
 
   const admin: AdminApi = {
-    status: async () => parseAdminStatus(await client.call('admin.status', {})),
+    status: async () => parseAdminStatus(await callOp('admin.status', {})),
 
     listUsers: async () => {
-      const result = await client.call<{ users?: unknown[] }>('admin.users.list', {})
+      const result = await callOp<{ users?: unknown[] }>('admin.users.list', {})
       return (result?.users ?? []).map(parseAdminUser)
     },
 
     createUser: async (input) =>
-      parseAdminUser(await client.call('admin.users.create', compact({ ...input }))),
+      parseAdminUser(await callOp('admin.users.create', compact({ ...input }))),
 
     updateUser: async (input) =>
-      parseAdminUser(await client.call('admin.users.update', compact({ ...input }))),
+      parseAdminUser(await callOp('admin.users.update', compact({ ...input }))),
 
     async deleteUser(id) {
-      await client.call('admin.users.delete', { id })
+      await callOp('admin.users.delete', { id })
     },
 
     async setPassword(id, newPassword) {
-      await client.call('admin.users.setPassword', { id, newPassword })
+      await callOp('admin.users.setPassword', { id, newPassword })
     },
 
     listRoles: async () => {
-      const result = await client.call<{ roles?: unknown[] }>('admin.roles.list', {})
+      const result = await callOp<{ roles?: unknown[] }>('admin.roles.list', {})
       return (result?.roles ?? []).map(parseAdminRole)
     },
 
     createRole: async (input) =>
       parseAdminRole(
-        await client.call('admin.roles.create', compact({ ...input }))
+        await callOp('admin.roles.create', compact({ ...input }))
       ),
 
     updateRole: async (input) =>
       parseAdminRole(
-        await client.call('admin.roles.update', compact({ ...input }))
+        await callOp('admin.roles.update', compact({ ...input }))
       ),
 
     async deleteRole(key) {
-      await client.call('admin.roles.delete', { key })
+      await callOp('admin.roles.delete', { key })
     },
 
     listPermissions: async () => {
-      const result = await client.call<{ catalog?: unknown[] }>('admin.permissions.list', {})
+      const result = await callOp<{ catalog?: unknown[] }>('admin.permissions.list', {})
       return (result?.catalog ?? []).map(parsePermissionDef)
     },
 
     createPermission: async (input) =>
-      parsePermissionDef(await client.call('admin.permissions.create', compact({ ...input }))),
+      parsePermissionDef(await callOp('admin.permissions.create', compact({ ...input }))),
 
     updatePermission: async (input) =>
-      parsePermissionDef(await client.call('admin.permissions.update', compact({ ...input }))),
+      parsePermissionDef(await callOp('admin.permissions.update', compact({ ...input }))),
 
     async deletePermission(code) {
-      await client.call('admin.permissions.delete', { code })
+      await callOp('admin.permissions.delete', { code })
     },
 
     listSessions: async () => {
-      const result = await client.call<{ sessions?: unknown[] }>('admin.sessions.list', {})
+      const result = await callOp<{ sessions?: unknown[] }>('admin.sessions.list', {})
       return (result?.sessions ?? []).map(parseSessionInfo)
     },
 
     async revokeSession(id) {
-      await client.call('admin.sessions.revoke', { id })
+      await callOp('admin.sessions.revoke', { id })
     },
 
     listDevices: async () => {
-      const result = await client.call<{ devices?: unknown[] }>('admin.devices.list', {})
+      const result = await callOp<{ devices?: unknown[] }>('admin.devices.list', {})
       return (result?.devices ?? []).map(parseDeviceInfo)
     },
 
     async revokeDevice(id) {
-      await client.call('admin.devices.revoke', { id })
+      await callOp('admin.devices.revoke', { id })
     },
 
     listInvites: async () => {
-      const result = await client.call<{ invites?: unknown[] }>('admin.invites.list', {})
+      const result = await callOp<{ invites?: unknown[] }>('admin.invites.list', {})
       return (result?.invites ?? []).map(parseInviteInfo)
     },
 
     createInvite: async (input) => {
-      const result = await client.call<{ invite?: unknown; token?: string }>(
+      const result = await callOp<{ invite?: unknown; token?: string }>(
         'admin.invites.create',
         compact({ ...input })
       )
@@ -180,43 +197,43 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
 
     async revokeInvite(id) {
-      await client.call('admin.invites.revoke', { id })
+      await callOp('admin.invites.revoke', { id })
     },
 
     maintenanceReport: async (projectId) =>
-      client.call<MaintenanceReportResult>('maintenance.report', projectId ? { projectId } : {}),
+      callOp<MaintenanceReportResult>('maintenance.report', projectId ? { projectId } : {}),
 
     maintenanceRepair: async (projectId, safeOnly) =>
-      client.call<MaintenanceRepairResult>('maintenance.repair', { projectId, safeOnly })
+      callOp<MaintenanceRepairResult>('maintenance.repair', { projectId, safeOnly })
   }
 
   const members: ProjectMembersApi = {
     list: async (projectId) =>
-      parseProjectMembers(await client.call('projects.members.list', { id: projectId })),
+      parseProjectMembers(await callOp('projects.members.list', { id: projectId })),
 
     candidates: async (projectId) =>
       parseProjectMemberCandidates(
-        await client.call('projects.members.candidates', { id: projectId })
+        await callOp('projects.members.candidates', { id: projectId })
       ),
 
     set: async (projectId, userId, access) =>
       parseProjectMembers(
-        await client.call('projects.members.set', { id: projectId, userId, access })
+        await callOp('projects.members.set', { id: projectId, userId, access })
       ),
 
     remove: async (projectId, userId) =>
       parseProjectMembers(
-        await client.call('projects.members.remove', { id: projectId, userId })
+        await callOp('projects.members.remove', { id: projectId, userId })
       )
   }
 
   const audit: AuditApi = {
     list: async (filters) =>
-      parseAuditPage(await client.call('admin.audit.list', compact({ ...(filters ?? {}) }))),
+      parseAuditPage(await callOp('admin.audit.list', compact({ ...(filters ?? {}) }))),
 
     listForProject: async (projectId, filters) =>
       parseAuditPage(
-        await client.call('projects.audit.list', { ...compact({ ...(filters ?? {}) }), id: projectId })
+        await callOp('projects.audit.list', { ...compact({ ...(filters ?? {}) }), id: projectId })
       )
   }
 
@@ -238,21 +255,21 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
   const content: ContentStore = {
     async loadShell(projectId) {
       try {
-        return await client.call('content.shell', { id: projectId })
+        return await callOp('content.shell', { id: projectId })
       } catch (error) {
         return wrapContentError(error)
       }
     },
     async listArticles(projectId, query: ContentQuery) {
       try {
-        return await client.call<ContentListResult>('content.list', { id: projectId, query })
+        return await callOp<ContentListResult>('content.list', { id: projectId, query })
       } catch (error) {
         return wrapContentError(error)
       }
     },
     async readArticle(projectId, kind: ContentArticleKind, id: string) {
       try {
-        return await client.call<DocumentDoc | WorldEntry | Currency | ChartEntry>('content.get', {
+        return await callOp<DocumentDoc | WorldEntry | Currency | ChartEntry>('content.get', {
           id: projectId,
           kind,
           targetId: id
@@ -263,7 +280,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
     async locateArticle(projectId, kind, id) {
       try {
-        const result = await client.call<{ workId: string; nodeId: string } | null>('content.locate', {
+        const result = await callOp<{ workId: string; nodeId: string } | null>('content.locate', {
           id: projectId,
           kind,
           targetId: id
@@ -275,7 +292,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
     async commitContent(projectId, batch: ContentCommitBatch) {
       try {
-        return await client.call<ContentCommitResult>('content.commit', { id: projectId, batch })
+        return await callOp<ContentCommitResult>('content.commit', { id: projectId, batch })
       } catch (error) {
         if (error instanceof RepositoryError && error.code === 'revision_conflict') {
           const details = (error.details ?? {}) as {
@@ -298,28 +315,28 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
     async searchArticles(projectId, query: ContentSearchQuery) {
       try {
-        return await client.call<ContentSearchResult>('content.search', { id: projectId, query })
+        return await callOp<ContentSearchResult>('content.search', { id: projectId, query })
       } catch (error) {
         return wrapContentError(error)
       }
     },
     async backlinks(projectId, target) {
       try {
-        return await client.call<ContentNodeSummary[]>('content.backlinks', { id: projectId, target })
+        return await callOp<ContentNodeSummary[]>('content.backlinks', { id: projectId, target })
       } catch (error) {
         return wrapContentError(error)
       }
     },
     async listChartTemplates(projectId) {
       try {
-        return await client.call<ChartTemplate[]>('content.chartTemplates', { id: projectId })
+        return await callOp<ChartTemplate[]>('content.chartTemplates', { id: projectId })
       } catch (error) {
         return wrapContentError(error)
       }
     },
     async listCharts(projectId, query) {
       try {
-        return await client.call<ChartEntry[]>('content.charts', {
+        return await callOp<ChartEntry[]>('content.charts', {
           id: projectId,
           query: query ?? {}
         })
@@ -354,23 +371,23 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     content,
 
     async listProjects() {
-      return client.call<ProjectMeta[]>('projects.list', {})
+      return callOp<ProjectMeta[]>('projects.list', {})
     },
 
     async listTrashedProjects() {
-      return client.call<ProjectMeta[]>('projects.list', { trash: true })
+      return callOp<ProjectMeta[]>('projects.list', { trash: true })
     },
 
     async createProject(input) {
-      return client.call<ProjectMeta>('projects.create', {
+      return callOp<ProjectMeta>('projects.create', {
         name: input.name,
         ...(input.description !== undefined ? { description: input.description } : {})
       })
     },
 
     async renameProject(id, name, description) {
-      const project = await client.call<Project>('projects.get', { id })
-      await client.call('projects.rename', {
+      const project = await callOp<Project>('projects.get', { id })
+      await callOp('projects.rename', {
         id,
         name,
         ...(typeof description === 'string' ? { description } : {}),
@@ -379,34 +396,34 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
 
     async deleteProject(id) {
-      const project = await client.call<Project>('projects.get', { id })
-      await client.call('projects.delete', { id, confirm: project.name })
+      const project = await callOp<Project>('projects.get', { id })
+      await callOp('projects.delete', { id, confirm: project.name })
     },
 
     async restoreProject(id) {
-      await client.call('projects.restore', { id })
+      await callOp('projects.restore', { id })
     },
 
     async purgeProject(id) {
-      const project = await client.call<Project>('projects.get', { id })
-      await client.call('projects.delete', { id, confirm: project.name, purge: true })
+      const project = await callOp<Project>('projects.get', { id })
+      await callOp('projects.delete', { id, confirm: project.name, purge: true })
     },
 
-    loadProject: (id) => client.call<Project>('projects.get', { id }),
+    loadProject: (id) => callOp<Project>('projects.get', { id }),
 
     async loadMetadataProject(id) {
       try {
-        return await client.call<Project>('projects.get', { id, contentMode: 'metadata' })
+        return await callOp<Project>('projects.get', { id, contentMode: 'metadata' })
       } catch (error) {
         // 旧服务端不支持 contentMode 参数时回退全量后本地裁剪
-        const full = await client.call<Project>('projects.get', { id })
+        const full = await callOp<Project>('projects.get', { id })
         return buildMetadataProject(migrateProject(full) as Project)
       }
     },
 
     async commit(projectId: string, batch: CommitBatch): Promise<CommitResult> {
       try {
-        return await client.call<CommitResult>('commit.create', { id: projectId, batch })
+        return await callOp<CommitResult>('commit.create', { id: projectId, batch })
       } catch (error) {
         if (error instanceof RepositoryError && error.code === 'revision_conflict') {
           const current = (error.details as { currentRevision?: number } | undefined)
@@ -418,7 +435,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
 
     async updateSettings(projectId: string, settings: Partial<Settings>, baseRevision?: number) {
-      return client.call<CommitResult>('settings.update', {
+      return callOp<CommitResult>('settings.update', {
         id: projectId,
         settings,
         ...(baseRevision !== undefined ? { baseRevision } : {})
@@ -426,67 +443,67 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
 
     async listCommits(projectId, options) {
-      return client.call<CommitListItem[]>('history.list', {
+      return callOp<CommitListItem[]>('history.list', {
         id: projectId,
         ...(options ?? {})
       })
     },
 
     readCommit(projectId, commitId) {
-      return client.call<CommitRecord>('history.get', { id: projectId, commitId })
+      return callOp<CommitRecord>('history.get', { id: projectId, commitId })
     },
 
-    listBranches: (projectId) => client.call<HistoryBranch[]>('branches.list', { id: projectId }),
+    listBranches: (projectId) => callOp<HistoryBranch[]>('branches.list', { id: projectId }),
 
     createBranch: (projectId, input: BranchInput) =>
-      client.call<HistoryBranch>('branches.create', { id: projectId, input }),
+      callOp<HistoryBranch>('branches.create', { id: projectId, input }),
 
     updateBranch: (projectId, branchId, patch: BranchPatch) =>
-      client.call<HistoryBranch>('branches.update', { id: projectId, branchId, patch }),
+      callOp<HistoryBranch>('branches.update', { id: projectId, branchId, patch }),
 
     async deleteBranch(projectId, branchId) {
-      await client.call('branches.delete', { id: projectId, branchId })
+      await callOp('branches.delete', { id: projectId, branchId })
     },
 
     switchBranch: (projectId, branchId) =>
-      client.call<CommitResult>('branches.switch', { id: projectId, branchId }),
+      callOp<CommitResult>('branches.switch', { id: projectId, branchId }),
 
     async readSearchCache(projectId) {
-      const record = await client.call<SearchCacheRecord | null>('searchCache.read', {
+      const record = await callOp<SearchCacheRecord | null>('searchCache.read', {
         id: projectId
       })
       return record ?? undefined
     },
 
     async writeSearchCache(record) {
-      await client.call('searchCache.write', { record })
+      await callOp('searchCache.write', { record })
     },
 
-    listBackups: () => client.call<BackupList>('backups.list', {}),
+    listBackups: () => callOp<BackupList>('backups.list', {}),
 
-    createBackup: (label) => client.call<BackupEntry>('backups.create', label ? { label } : {}),
+    createBackup: (label) => callOp<BackupEntry>('backups.create', label ? { label } : {}),
 
     async deleteBackup(id) {
-      await client.call('backups.delete', { id })
+      await callOp('backups.delete', { id })
     },
 
     async restoreBackup(id) {
-      await client.call('backups.restore', { id })
+      await callOp('backups.restore', { id })
     },
 
-    listSnapshots: (projectId) => client.call<SnapshotMeta[]>('snapshots.list', { id: projectId }),
+    listSnapshots: (projectId) => callOp<SnapshotMeta[]>('snapshots.list', { id: projectId }),
 
     createSnapshot: (projectId, label) =>
-      client.call<SnapshotMeta>('snapshots.create', {
+      callOp<SnapshotMeta>('snapshots.create', {
         id: projectId,
         ...(label ? { label } : {})
       }),
 
     readSnapshot: (projectId, snapshotId) =>
-      client.call<Project>('snapshots.get', { id: projectId, snapshotId }),
+      callOp<Project>('snapshots.get', { id: projectId, snapshotId }),
 
     restoreSnapshot: (projectId, snapshotId) =>
-      client.call<CommitResult>('snapshots.restore', { id: projectId, snapshotId }),
+      callOp<CommitResult>('snapshots.restore', { id: projectId, snapshotId }),
 
     async putAsset(projectId, file) {
       const bytes = new Uint8Array(await file.arrayBuffer())
@@ -512,7 +529,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     },
 
     async deleteAsset(projectId, assetId) {
-      await client.call('assets.delete', { projectId, assetId })
+      await callOp('assets.delete', { projectId, assetId })
       const key = `${projectId}:${assetId}`
       const cached = objectUrls.get(key)
       if (cached) {
@@ -567,7 +584,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
             'unsupported_overwrite'
           )
         }
-        const meta = await client.call<ProjectMeta>('projects.create', { project })
+        const meta = await callOp<ProjectMeta>('projects.create', { project })
         return { meta, overwritten: false }
       }
 

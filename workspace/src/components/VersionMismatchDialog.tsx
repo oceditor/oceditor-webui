@@ -1,6 +1,6 @@
 import { useAppStore } from '../app/store'
 import { useVersionMismatchStore } from '../app/versionMismatchStore'
-import { CLIENT_VERSION, RELEASE_URL } from '../lib/appVersion'
+import { CLIENT_VERSION, releaseTagUrl } from '../lib/appVersion'
 import { Button, Modal } from './ui'
 
 function GithubMark() {
@@ -28,7 +28,7 @@ export function VersionMismatchDialog() {
       description="因为服务器版本不匹配"
       footer={
         <>
-          <a className="btn text-xs" href={RELEASE_URL} target="_blank" rel="noreferrer">
+          <a className="btn text-xs" href={releaseTagUrl(serverVersion)} target="_blank" rel="noreferrer">
             去 <GithubMark /> Github Release 下载对应的版本
           </a>
           <Button variant="primary" onClick={hide}>
