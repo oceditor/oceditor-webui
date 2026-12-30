@@ -10,7 +10,7 @@ import { ArticleConflictDialog } from '../components/ArticleConflictDialog'
 import { Badge, Icon, IconButton, cn } from '../components/ui'
 import { useProblemsStore, visibleProblems } from '../app/problemsStore'
 import { CLIENT_VERSION } from '../lib/appVersion'
-import { useNavItems } from '../ui/registry'
+import { useNavItems, type NavGroup, type NavItem } from '../ui/registry'
 import { hasAnyAdminPermission } from '../data/admin'
 import { ProjectMembersDialog } from '../components/ProjectMembersDialog'
 
@@ -179,6 +179,36 @@ function ConnectionIndicator() {
   )
 }
 
+const NAV_GROUPS: ReadonlyArray<{ key: NavGroup; label: string }> = [
+  { key: 'create', label: '创作' },
+  { key: 'data', label: '资料' },
+  { key: 'manage', label: '维护' },
+  { key: 'mod', label: '模组' }
+]
+
+const NAV_COLLAPSE_KEY = 'oceditor.nav.collapsed.v1'
+const DEFAULT_COLLAPSED_NAV: NavGroup[] = ['data', 'manage', 'mod']
+
+function loadCollapsedNav(): NavGroup[] {
+  try {
+    const raw = localStorage.getItem(NAV_COLLAPSE_KEY)
+    if (!raw) return [...DEFAULT_COLLAPSED_NAV]
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return [...DEFAULT_COLLAPSED_NAV]
+    return parsed.filter((item): item is NavGroup => NAV_GROUPS.some((group) => group.key === item))
+  } catch {
+    return [...DEFAULT_COLLAPSED_NAV]
+  }
+}
+
+function saveCollapsedNav(list: NavGroup[]): void {
+  try {
+    localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify(list))
+  } catch {
+    // localStorage 不可用时仅保留内存态
+  }
+}
+
 export function AppShell() {
   const { pid } = useParams<{ pid: string }>()
   const navigate = useNavigate()
@@ -201,6 +231,14 @@ export function AppShell() {
 
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [membersOpen, setMembersOpen] = useState(false)
+  const [collapsedNav, setCollapsedNav] = useState<NavGroup[]>(() => loadCollapsedNav())
+  const toggleNavGroup = (group: NavGroup) => {
+    setCollapsedNav((prev) => {
+      const next = prev.includes(group) ? prev.filter((item) => item !== group) : [...prev, group]
+      saveCollapsedNav(next)
+      return next
+    })
+  }
 
   useEffect(() => {
     if (pid && project?.id !== pid && !projectLoading) {
@@ -242,6 +280,13 @@ export function AppShell() {
   }, [flush])
 
   const currentProjectId = project?.id ?? pid
+  const isNavActive = (item: NavItem): boolean => {
+    if (!currentProjectId) return false
+    const base = `/p/${currentProjectId}/${item.path}`
+    return item.path === 'works'
+      ? location.pathname === base || location.pathname === `${base}/`
+      : location.pathname === base || location.pathname.startsWith(`${base}/`)
+  }
   const problemItems = useProblemsStore((state) => state.items)
   const ignoredProblems = useProblemsStore((state) => state.ignored)
   const problemCount = useMemo(
@@ -280,26 +325,48 @@ export function AppShell() {
           </Link>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-auto p-2">
+        <nav className="flex-1 space-y-1 overflow-auto p-2">
           {currentProjectId ? (
-            navItems.map((item) => {
-              const base = `/p/${currentProjectId}/${item.path}`
-              const isActive =
-                item.path === 'works'
-                  ? location.pathname === base || location.pathname === `${base}/`
-                  : location.pathname === base || location.pathname.startsWith(`${base}/`)
+            NAV_GROUPS.map((group) => {
+              const items = navItems.filter((item) => item.group === group.key)
+              if (items.length === 0) return null
+              const expanded = !collapsedNav.includes(group.key) || items.some((item) => isNavActive(item))
               return (
-                <NavLink
-                  key={item.path}
-                  to={base}
-                  className={cn('nav-item', isActive && 'nav-item-active')}
-                >
-                  <Icon name={item.icon} />
-                  {item.label}
-                  {item.path === 'problems' && problemCount > 0 ? (
-                    <Badge tone="warning">{problemCount}</Badge>
+                <div key={group.key}>
+                  <button
+                    type="button"
+                    onClick={() => toggleNavGroup(group.key)}
+                    aria-expanded={expanded}
+                    className="flex w-full items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium text-muted transition hover:bg-raised hover:text-ink"
+                  >
+                    <span className={cn('transition-transform', expanded && 'rotate-90')}>
+                      <Icon name="chevronRight" size={12} />
+                    </span>
+                    {group.label}
+                    <span className="ml-auto text-[10px] text-muted">{items.length}</span>
+                  </button>
+                  {expanded ? (
+                    <div className="space-y-0.5">
+                      {items.map((item) => {
+                        const base = `/p/${currentProjectId}/${item.path}`
+                        const isActive = isNavActive(item)
+                        return (
+                          <NavLink
+                            key={item.path}
+                            to={base}
+                            className={cn('nav-item', isActive && 'nav-item-active')}
+                          >
+                            <Icon name={item.icon} />
+                            {item.label}
+                            {item.path === 'problems' && problemCount > 0 ? (
+                              <Badge tone="warning">{problemCount}</Badge>
+                            ) : null}
+                          </NavLink>
+                        )
+                      })}
+                    </div>
                   ) : null}
-                </NavLink>
+                </div>
               )
             })
           ) : (

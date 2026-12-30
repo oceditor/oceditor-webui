@@ -1,29 +1,33 @@
 import { useSyncExternalStore } from 'react'
 import type { ModCommand, ModTab } from '@oceditor/core'
 
+/** 侧边栏分组：创作 / 资料 / 维护 / 模组。 */
+export type NavGroup = 'create' | 'data' | 'manage' | 'mod'
+
 /** 侧边栏导航项：内置项 + 模组声明项共用同一结构。 */
 export interface NavItem {
   path: string
   label: string
   icon: string
+  group: NavGroup
   modId?: string
 }
 
 export const BUILTIN_NAV: readonly NavItem[] = [
-  { path: 'overview', label: '总览', icon: 'home' },
-  { path: 'works', label: '作品', icon: 'layers' },
-  { path: 'works/wrk_default_worldbook', label: '世界观', icon: 'globe' },
-  { path: 'works/wrk_default_novel', label: '正文写作', icon: 'pen' },
-  { path: 'charts', label: '五维图', icon: 'radar' },
-  { path: 'characters', label: '角色', icon: 'users' },
-  { path: 'graph', label: '关系图谱', icon: 'share' },
-  { path: 'timeline', label: '时间线', icon: 'clock' },
-  { path: 'maps', label: '地图', icon: 'map' },
-  { path: 'assets', label: '素材库', icon: 'image' },
-  { path: 'versions', label: '版本历史', icon: 'history' },
-  { path: 'trash', label: '回收站', icon: 'trash' },
-  { path: 'problems', label: '未解决的问题', icon: 'alert' },
-  { path: 'settings', label: '工程设置', icon: 'settings' }
+  { path: 'overview', label: '总览', icon: 'home', group: 'create' },
+  { path: 'works', label: '作品', icon: 'layers', group: 'create' },
+  { path: 'works/wrk_default_worldbook', label: '世界观', icon: 'globe', group: 'create' },
+  { path: 'works/wrk_default_novel', label: '正文写作', icon: 'pen', group: 'create' },
+  { path: 'charts', label: '五维图', icon: 'radar', group: 'create' },
+  { path: 'characters', label: '角色', icon: 'users', group: 'data' },
+  { path: 'graph', label: '关系图谱', icon: 'share', group: 'data' },
+  { path: 'timeline', label: '时间线', icon: 'clock', group: 'data' },
+  { path: 'maps', label: '地图', icon: 'map', group: 'data' },
+  { path: 'assets', label: '素材库', icon: 'image', group: 'data' },
+  { path: 'versions', label: '版本历史', icon: 'history', group: 'manage' },
+  { path: 'trash', label: '回收站', icon: 'trash', group: 'manage' },
+  { path: 'problems', label: '未解决的问题', icon: 'alert', group: 'manage' },
+  { path: 'settings', label: '工程设置', icon: 'settings', group: 'manage' }
 ]
 
 interface RegisteredMod {
@@ -45,6 +49,7 @@ function rebuild(): void {
         path: `mod/${entry.modId}/${tab.id}`,
         label: tab.titleKey,
         icon: tab.icon,
+        group: 'mod',
         modId: entry.modId
       })
     }

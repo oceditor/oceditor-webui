@@ -42,4 +42,19 @@ describe('导航注册表', () => {
     registerModTabs('example.notes', [{ ...tab, placement: 'global' }])
     expect(listNavItems().length).toBe(BUILTIN_NAV.length)
   })
+
+  it('内置导航项都有合法分组', () => {
+    const groups = ['create', 'data', 'manage', 'mod']
+    for (const item of BUILTIN_NAV) {
+      expect(groups).toContain(item.group)
+    }
+    expect(BUILTIN_NAV.filter((item) => item.group === 'create').length).toBeGreaterThan(0)
+    expect(BUILTIN_NAV.filter((item) => item.group === 'data').length).toBeGreaterThan(0)
+    expect(BUILTIN_NAV.filter((item) => item.group === 'manage').length).toBeGreaterThan(0)
+  })
+
+  it('模组标签页归入 mod 分组', () => {
+    registerModTabs('example.notes', [tab])
+    expect(listNavItems().at(-1)?.group).toBe('mod')
+  })
 })
