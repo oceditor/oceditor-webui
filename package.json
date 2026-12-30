@@ -1,6 +1,6 @@
 {
   "name": "@oceditor/webui",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "private": true,
   "type": "module",
   "description": "OCEditor 工作台前端（静态 SPA，可部署到 GitHub Pages 或由本地服务托管）",
@@ -23,6 +23,7 @@
     "@tiptap/starter-kit": "^2.11.0",
     "@xyflow/react": "^12.3.6",
     "fflate": "^0.8.2",
+    "html-to-image": "^1.11.11",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.1.1",

@@ -16,6 +16,7 @@ import {
 import { useAppStore } from '../app/store'
 import { confirmDialog, promptDialog } from '../app/dialogStore'
 import { BatchBar } from '../components/BatchBar'
+import { ExportImageDialog } from '../components/ExportImageDialog'
 import { FieldControl, TextListInput } from '../components/FieldControl'
 import { RichTextEditor } from '../components/RichTextEditor'
 import {
@@ -34,6 +35,7 @@ import {
   cn
 } from '../components/ui'
 import { formatRelative } from '../lib/format'
+import { resolveExportPolicy } from '../lib/exportPolicy'
 import { useSelection } from '../lib/useSelection'
 
 const STATUS_LABEL: Record<EntityStatus, string> = {
@@ -282,10 +284,13 @@ export function WorldEditorPage() {
   const updateEntity = useAppStore((state) => state.updateEntity)
   const deleteEntity = useAppStore((state) => state.deleteEntity)
   const toast = useAppStore((state) => state.toast)
+  const projectAccess = useAppStore((state) => state.projectAccess)
+  const repo = useAppStore((state) => state.repo)
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const [impactsOpen, setImpactsOpen] = useState(false)
   const [refsOpen, setRefsOpen] = useState(false)
   const [refDraft, setRefDraft] = useState<EntityRef[]>([])
+  const [exportOpen, setExportOpen] = useState(false)
 
   if (projectLoading && !project) return <Spinner label="正在打开工程…" />
   if (!project) return <EmptyState title="尚未打开工程" />
@@ -398,6 +403,12 @@ export function WorldEditorPage() {
           </p>
         </div>
         <Badge tone={STATUS_TONE[entry.status]}>{STATUS_LABEL[entry.status]}</Badge>
+        {resolveExportPolicy(project, projectAccess).canExport ? (
+          <Button variant="outline" size="sm" onClick={() => setExportOpen(true)}>
+            <Icon name="image" />
+            导出图片
+          </Button>
+        ) : null}
         <Button
           variant="danger"
           size="sm"
@@ -612,6 +623,14 @@ export function WorldEditorPage() {
           </section>
         </aside>
       </div>
+
+      <ExportImageDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        project={project}
+        entry={entry}
+        repo={repo}
+      />
 
       <Modal
         open={impactsOpen}

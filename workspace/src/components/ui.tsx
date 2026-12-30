@@ -115,17 +115,25 @@ export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
 export function Checkbox({
   checked,
   onChange,
-  label
+  label,
+  disabled
 }: {
   checked: boolean
   onChange: (checked: boolean) => void
   label: string
+  disabled?: boolean
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+    <label
+      className={cn(
+        'flex items-center gap-2 text-sm',
+        disabled ? 'cursor-not-allowed text-muted' : 'cursor-pointer text-ink'
+      )}
+    >
       <input
         type="checkbox"
         checked={checked}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
         className="h-4 w-4 accent-[rgb(var(--accent))]"
       />

@@ -5,12 +5,14 @@ import {
   newId,
   type Category,
   type Era,
+  type ExportImageSettings,
   type FieldDef,
   type FieldType,
   type RelationType
 } from '@oceditor/core'
 import { useAppStore } from '../app/store'
 import { formatErrorToast } from '../lib/errorText'
+import { resolveExportImageSettings } from '../lib/exportPolicy'
 import type { ExportFormat } from '../data/repository'
 import {
   Badge,
@@ -136,6 +138,72 @@ interface ConfirmState {
   action: () => Promise<void>
 }
 
+function ExportPolicyCard({
+  settings,
+  disabled,
+  onChange
+}: {
+  settings: ExportImageSettings
+  disabled: boolean
+  onChange: (next: ExportImageSettings) => void
+}) {
+  const patch = (partial: Partial<ExportImageSettings>) => onChange({ ...settings, ...partial })
+  return (
+    <div className="card-pad space-y-3">
+      <h2 className="section-title">导出图片</h2>
+      <p className="text-xs leading-relaxed text-muted">
+        控制成员导出条目图片的权限与默认水印；本地工程与所有者不受限制。
+      </p>
+      {disabled ? <p className="text-xs text-muted">仅工程所有者可修改导出策略。</p> : null}
+      <Checkbox
+        checked={settings.allowExport}
+        disabled={disabled}
+        onChange={(checked) => patch({ allowExport: checked })}
+        label="允许成员导出条目图片"
+      />
+      <Checkbox
+        checked={settings.forceWatermark}
+        disabled={disabled}
+        onChange={(checked) => patch({ forceWatermark: checked })}
+        label="强制成员导出时带水印（不可关闭）"
+      />
+      <Field label="默认水印样式">
+        <Select
+          value={settings.watermark}
+          disabled={disabled}
+          onChange={(event) => patch({ watermark: event.target.value as ExportImageSettings['watermark'] })}
+        >
+          <option value="corner">右下角角标</option>
+          <option value="tile">平铺</option>
+          <option value="full">全平铺</option>
+        </Select>
+      </Field>
+      <Field label="水印文本" hint="支持占位符 {project} {title} {date}">
+        <Input
+          value={settings.watermarkText}
+          disabled={disabled}
+          onChange={(event) => patch({ watermarkText: event.target.value })}
+        />
+      </Field>
+      <Field label="水印不透明度" hint="0.05 ~ 1">
+        <Input
+          type="number"
+          min={0.05}
+          max={1}
+          step={0.05}
+          value={settings.watermarkOpacity}
+          disabled={disabled}
+          onChange={(event) => {
+            const next = Number(event.target.value)
+            if (!Number.isFinite(next)) return
+            patch({ watermarkOpacity: Math.min(1, Math.max(0.05, next)) })
+          }}
+        />
+      </Field>
+    </div>
+  )
+}
+
 export function ProjectSettingsPage() {
   const navigate = useNavigate()
   const project = useAppStore((state) => state.project)
@@ -145,6 +213,7 @@ export function ProjectSettingsPage() {
   const importProject = useAppStore((state) => state.importProject)
   const deleteProject = useAppStore((state) => state.deleteProject)
   const toast = useAppStore((state) => state.toast)
+  const projectAccess = useAppStore((state) => state.projectAccess)
 
   const [tab, setTab] = useState<TabKey>('basic')
 
@@ -880,6 +949,12 @@ export function ProjectSettingsPage() {
 
       {tab === 'io' ? (
         <section className="max-w-3xl space-y-4">
+          <ExportPolicyCard
+            settings={resolveExportImageSettings(settings.exportImage)}
+            disabled={!(projectAccess === 'owner' || projectAccess === null)}
+            onChange={(next) => void updateSettings({ exportImage: next })}
+          />
+
           <div className="card-pad space-y-3">
             <h2 className="section-title">导出</h2>
             <p className="text-xs leading-relaxed text-muted">

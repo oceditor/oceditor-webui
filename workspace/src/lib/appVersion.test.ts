@@ -9,7 +9,7 @@ import {
 
 describe('客户端版本与对照表', () => {
   it('客户端版本来自构建注入而不是手写常量', () => {
-    expect(CLIENT_VERSION).toBe('0.3.3')
+    expect(CLIENT_VERSION).toBe('0.3.4')
   })
 
   it('数据格式版本能查到对应客户端版本，未知版本返回 null', () => {
