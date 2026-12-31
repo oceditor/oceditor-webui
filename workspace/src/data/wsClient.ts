@@ -21,6 +21,7 @@ import { normalizeAuth, isAuthReady, type ConnectionAuth } from './connectionAut
 import { backoffDelay, decideRetry, DEFAULT_BACKOFF } from './reconnect'
 import { CLIENT_VERSION } from '../lib/appVersion'
 import { logWarn } from '../log/logger'
+import { createAbortError, type UploadData, type UploadOptions } from './upload'
 
 const HANDSHAKE_TIMEOUT = 10_000
 const REQUEST_TIMEOUT = 30_000
@@ -54,7 +55,8 @@ export interface RpcClient {
   upload<T = unknown>(
     op: UploadOpName,
     payload: Record<string, unknown>,
-    bytes: Uint8Array
+    data: UploadData,
+    options?: UploadOptions
   ): Promise<T>
   download(op: BinaryOpName, payload?: unknown): Promise<DownloadedFile>
   onStateChange(
@@ -495,56 +497,84 @@ export function createV1RpcClient(options: RpcClientOptions): RpcClient {
   async function upload<T>(
     op: UploadOpName,
     payload: Record<string, unknown>,
-    bytes: Uint8Array
+    data: UploadData,
+    options: UploadOptions = {}
   ): Promise<T> {
     await ensureConnected()
+    const signal = options.signal
+    if (signal?.aborted) throw createAbortError()
     const id = `up_${++counter}`
-    const sha256 = await sha256Hex(bytes)
-    let startSending: () => void = () => undefined
-    const ready = new Promise<void>((resolve, reject) => {
-      startSending = resolve
-      const timer = setTimeout(() => {
-        pending.delete(id)
-        reject(new RepositoryError('上传等待服务端确认超时', 'timeout'))
-      }, REQUEST_TIMEOUT) as unknown as number
-      pending.set(id, {
-        resolve: () => undefined,
-        reject,
-        timer,
-        onUploadReady: () => {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-    })
-
-    try {
-      send({
-        v: 1,
-        type: 'upload-begin',
-        id,
-        op,
-        payload: { ...payload, size: bytes.byteLength }
-      })
-    } catch (error) {
+    // v1 为回退协议：需要完整字节计算 sha256，Blob 在此路径一次性读取
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer())
+    const total = bytes.byteLength
+    const onAbort = (): void => {
+      const entry = pending.get(id)
+      if (!entry) return
       pending.delete(id)
-      throw error
+      clearTimeout(entry.timer)
+      entry.reject(createAbortError())
     }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      const sha256 = await sha256Hex(bytes)
+      if (signal?.aborted) throw createAbortError()
+      let startSending: () => void = () => undefined
+      const ready = new Promise<void>((resolve, reject) => {
+        startSending = resolve
+        const timer = setTimeout(() => {
+          pending.delete(id)
+          reject(new RepositoryError('上传等待服务端确认超时', 'timeout'))
+        }, REQUEST_TIMEOUT) as unknown as number
+        pending.set(id, {
+          resolve: () => undefined,
+          reject,
+          timer,
+          onUploadReady: () => {
+            clearTimeout(timer)
+            resolve()
+          }
+        })
+      })
 
-    await ready
-
-    const result = requestEntry<T>(id, BINARY_TIMEOUT)
-    for (let offset = 0; offset < bytes.byteLength; offset += CHUNK_SIZE) {
-      while (socket && socket.bufferedAmount > BACKPRESSURE_BYTES) {
-        await new Promise((resolve) => setTimeout(resolve, 5))
+      try {
+        send({
+          v: 1,
+          type: 'upload-begin',
+          id,
+          op,
+          payload: { ...payload, size: total }
+        })
+      } catch (error) {
+        pending.delete(id)
+        throw error
       }
-      const end = Math.min(offset + CHUNK_SIZE, bytes.byteLength)
-      sendBinary(
-        encodeChunkFrame({ id, seq: (offset / CHUNK_SIZE) | 0 }, bytes.subarray(offset, end))
-      )
+
+      await ready
+      if (signal?.aborted) throw createAbortError()
+
+      const result = requestEntry<T>(id, BINARY_TIMEOUT)
+      result.catch(() => undefined)
+      let sent = 0
+      for (let offset = 0; offset < total; offset += CHUNK_SIZE) {
+        if (signal?.aborted) throw createAbortError()
+        while (socket && socket.bufferedAmount > BACKPRESSURE_BYTES) {
+          if (signal?.aborted) throw createAbortError()
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        const end = Math.min(offset + CHUNK_SIZE, total)
+        sendBinary(
+          encodeChunkFrame({ id, seq: (offset / CHUNK_SIZE) | 0 }, bytes.subarray(offset, end))
+        )
+        sent = end
+        options.onProgress?.(sent, total)
+      }
+      if (signal?.aborted) throw createAbortError()
+      send({ v: 1, type: 'upload-end', id, size: total, sha256 })
+      if (total === 0) options.onProgress?.(0, 0)
+      return await result
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
     }
-    send({ v: 1, type: 'upload-end', id, size: bytes.byteLength, sha256 })
-    return result
   }
 
   async function download(op: BinaryOpName, payload?: unknown): Promise<DownloadedFile> {

@@ -510,8 +510,7 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
     restoreSnapshot: (projectId, snapshotId) =>
       callOp<CommitResult>('snapshots.restore', { id: projectId, snapshotId }),
 
-    async putAsset(projectId, file) {
-      const bytes = new Uint8Array(await file.arrayBuffer())
+    async putAsset(projectId, file, options) {
       return client.upload<AssetMeta>(
         'assets.upload',
         {
@@ -519,7 +518,8 @@ export function createRemoteRepository(options: RemoteOptions): Repository {
           name: file.name,
           mime: file.type || 'application/octet-stream'
         },
-        bytes
+        file,
+        options
       )
     },
 

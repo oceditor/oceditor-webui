@@ -16,6 +16,9 @@ import type {
   SnapshotMeta
 } from '@oceditor/core'
 import type { AdminApi } from './admin'
+import type { UploadOptions } from './upload'
+
+export type PutAssetOptions = UploadOptions
 
 export type DataSourceMode = 'local' | 'remote'
 export type ExportFormat = 'oce' | 'json' | 'md' | 'html'
@@ -231,7 +234,7 @@ export interface BackupList {
   createSnapshot(projectId: string, label?: string): Promise<SnapshotMeta>
   readSnapshot(projectId: string, snapshotId: string): Promise<Project>
   restoreSnapshot(projectId: string, snapshotId: string): Promise<CommitResult>
-  putAsset(projectId: string, file: File): Promise<AssetMeta>
+  putAsset(projectId: string, file: File, options?: PutAssetOptions): Promise<AssetMeta>
   assetUrl(projectId: string, assetId: string): Promise<string>
   deleteAsset(projectId: string, assetId: string): Promise<void>
   getUsage(): Promise<{ bytes: number; quota?: number }>

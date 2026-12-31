@@ -86,9 +86,11 @@ import {
   type CommitListItem,
   type ConnectionStatusDetail,
   type ExportFormat,
+  type PutAssetOptions,
   type Repository,
   type ServerInfo
 } from '../data/repository'
+import { createAbortError, isAbortError } from '../data/upload'
 
 export type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
 export type SyncState = 'synced' | 'pending' | 'pushing' | 'conflict' | 'offline' | 'error'
@@ -208,7 +210,7 @@ interface AppState {
   listCommits(options?: { limit?: number; before?: string; branchId?: string }): Promise<CommitListItem[]>
   readCommit(commitId: string): Promise<import('@oceditor/core').CommitRecord>
 
-  uploadAsset(file: File): Promise<AssetMeta>
+  uploadAsset(file: File, options?: PutAssetOptions): Promise<AssetMeta>
   assetUrl(assetId: string): Promise<string>
   deleteAsset(assetId: string): Promise<void>
 
@@ -513,6 +515,42 @@ function sortProjects(projects: ProjectMeta[]): ProjectMeta[] {
 
 function nowIso(): string {
   return new Date().toISOString()
+}
+
+const MAX_UPLOAD_RETRIES = 2
+const UPLOAD_RETRY_BASE_DELAY_MS = 300
+
+function isRetryableUploadError(error: unknown): boolean {
+  if (isAbortError(error)) return false
+  if (error instanceof RepositoryError) {
+    return error.code === 'network_error' || error.code === 'timeout'
+  }
+  return error instanceof TypeError
+}
+
+function waitForUploadRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError())
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let onAbort: (() => void) | null = null
+    const cleanup = (): void => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      if (onAbort) signal?.removeEventListener('abort', onAbort)
+    }
+    onAbort = () => {
+      cleanup()
+      reject(createAbortError())
+    }
+    timer = setTimeout(() => {
+      cleanup()
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 type EntityDiffEntry = { kind: EntityKind; before?: Entity; after?: Entity }
@@ -1919,15 +1957,29 @@ export const useAppStore = create<AppState>((set, get) => {
       return get().repo.readCommit(project.id, commitId)
     },
 
-    async uploadAsset(file) {
+    async uploadAsset(file, options) {
       const project = get().project
       if (!project) throw new RepositoryError('未打开工程', 'no_project')
-      const meta = await get().repo.putAsset(project.id, file)
+      let attempt = 0
+      let meta: AssetMeta
+      for (;;) {
+        if (options?.signal?.aborted) throw createAbortError()
+        try {
+          meta = await get().repo.putAsset(project.id, file, options)
+          break
+        } catch (error) {
+          if (attempt >= MAX_UPLOAD_RETRIES || !isRetryableUploadError(error)) throw error
+          if (options?.signal?.aborted) throw error
+          attempt += 1
+          await waitForUploadRetry(UPLOAD_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1), options?.signal)
+        }
+      }
       const current = get().project
-      if (current) {
+      // assetIndex 由数据源（本地 ASSETS 表 / 远端服务端）权威维护，不属于 CommitBatch 或草稿 pending；
+      // 这里只同步内存缓存，并只在仍停留在发起上传的工程时更新，避免切换工程后串写。
+      if (current && current.id === project.id) {
         const exists = current.assetIndex.some((item) => item.id === meta.id)
-        const assetIndex = exists ? current.assetIndex : [...current.assetIndex, meta]
-        set({ project: { ...current, assetIndex } })
+        if (!exists) set({ project: { ...current, assetIndex: [...current.assetIndex, meta] } })
       }
       get().toast(`已上传「${meta.name}」`, 'success')
       return meta
@@ -1944,7 +1996,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!project) return
       await get().repo.deleteAsset(project.id, assetId)
       const current = get().project
-      if (current) {
+      if (current && current.id === project.id) {
         set({ project: { ...current, assetIndex: current.assetIndex.filter((item) => item.id !== assetId) } })
       }
       get().toast('资产已删除', 'info')

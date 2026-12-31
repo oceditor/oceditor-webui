@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { assetUsageCount, collectAssetReferences, liveList, type AssetMeta } from '@oceditor/core'
 import { useAppStore } from '../app/store'
 import { confirmDialog } from '../app/dialogStore'
+import { isAbortError } from '../data/upload'
 import { useAssetUrl } from '../lib/hooks'
 import { formatBytes } from '../lib/format'
 import { useSelection } from '../lib/useSelection'
@@ -17,6 +18,28 @@ const FILTERS: Array<{ value: AssetFilter; label: string }> = [
 ]
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_UPLOAD_CONCURRENCY = 3
+const UPLOAD_PROGRESS_THROTTLE_MS = 100
+
+type UploadStatus = 'pending' | 'uploading' | 'done' | 'error' | 'canceled'
+
+interface UploadTask {
+  id: number
+  name: string
+  loaded: number
+  total: number
+  status: UploadStatus
+  error?: string
+  controller: AbortController
+}
+
+const UPLOAD_STATUS_TEXT: Record<UploadStatus, string> = {
+  pending: '等待中',
+  uploading: '上传中',
+  done: '已完成',
+  error: '失败',
+  canceled: '已取消'
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -96,9 +119,31 @@ export function AssetsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [avatarCharacterId, setAvatarCharacterId] = useState('')
   const [dragging, setDragging] = useState(false)
-  const [uploading, setUploading] = useState(false)
+  const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([])
   const [cleaning, setCleaning] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const uploadTasksRef = useRef<UploadTask[]>([])
+  const uploadFilesRef = useRef(new Map<number, File>())
+  const uploadSeqRef = useRef(0)
+  const activeUploadsRef = useRef(0)
+  const uploadBatchActiveRef = useRef(false)
+  const lastProgressAtRef = useRef(new Map<number, number>())
+  const mountedRef = useRef(true)
+  const uploading = uploadTasks.some(
+    (task) => task.status === 'pending' || task.status === 'uploading'
+  )
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      for (const task of uploadTasksRef.current) {
+        if (task.status === 'uploading') task.controller.abort()
+      }
+      uploadFilesRef.current.clear()
+      lastProgressAtRef.current.clear()
+    }
+  }, [])
 
   const usage = useMemo(
     () => (project ? assetUsageCount(project) : new Map<string, number>()),
@@ -129,25 +174,153 @@ export function AssetsPage() {
   }
 
   const selectedRefs = selected ? collectAssetReferences(project, selected.id) : []
+  const doneUploadCount = uploadTasks.filter((task) => task.status === 'done').length
 
-  const handleFiles = async (files: FileList | File[]): Promise<void> => {
+  function updateUploadTasks(updater: (tasks: UploadTask[]) => UploadTask[]): void {
+    uploadTasksRef.current = updater(uploadTasksRef.current)
+    if (mountedRef.current) setUploadTasks(uploadTasksRef.current)
+  }
+
+  function reportUploadProgress(taskId: number, loaded: number, total: number): void {
+    const now = Date.now()
+    const last = lastProgressAtRef.current.get(taskId) ?? 0
+    const finished = total > 0 && loaded >= total
+    if (!finished && now - last < UPLOAD_PROGRESS_THROTTLE_MS) return
+    lastProgressAtRef.current.set(taskId, now)
+    updateUploadTasks((tasks) =>
+      tasks.map((task) => (task.id === taskId ? { ...task, loaded, total } : task))
+    )
+  }
+
+  function checkUploadBatchFinished(): void {
+    if (activeUploadsRef.current > 0) return
+    const tasks = uploadTasksRef.current
+    if (tasks.some((task) => task.status === 'pending' || task.status === 'uploading')) return
+    if (!uploadBatchActiveRef.current) return
+    uploadBatchActiveRef.current = false
+    if (!mountedRef.current || tasks.length === 0) return
+    const done = tasks.filter((task) => task.status === 'done').length
+    const failed = tasks.filter((task) => task.status === 'error').length
+    const canceled = tasks.filter((task) => task.status === 'canceled').length
+    if (failed > 0) {
+      toast(
+        `上传完成：成功 ${done} 个，失败 ${failed} 个${canceled > 0 ? `，已取消 ${canceled} 个` : ''}`,
+        'error'
+      )
+    } else if (canceled > 0) {
+      toast(`上传完成：成功 ${done} 个，已取消 ${canceled} 个`, 'info')
+    } else {
+      toast(`已上传 ${done} 个资产`, 'success')
+    }
+  }
+
+  function runUploadQueue(): void {
+    while (activeUploadsRef.current < MAX_UPLOAD_CONCURRENCY) {
+      const next = uploadTasksRef.current.find((task) => task.status === 'pending')
+      if (!next) return
+      startUploadTask(next)
+    }
+  }
+
+  function startUploadTask(task: UploadTask): void {
+    const file = uploadFilesRef.current.get(task.id)
+    if (!file) return
+    activeUploadsRef.current += 1
+    updateUploadTasks((tasks) =>
+      tasks.map((item) => (item.id === task.id ? { ...item, status: 'uploading' } : item))
+    )
+    void uploadAsset(file, {
+      signal: task.controller.signal,
+      onProgress: (loaded, total) => reportUploadProgress(task.id, loaded, total)
+    })
+      .then(() => {
+        updateUploadTasks((tasks) =>
+          tasks.map((item) => (item.id === task.id ? { ...item, status: 'done' } : item))
+        )
+      })
+      .catch((error: unknown) => {
+        const canceled = isAbortError(error) || task.controller.signal.aborted
+        const message = canceled ? '' : errorText(error)
+        updateUploadTasks((tasks) =>
+          tasks.map((item) =>
+            item.id === task.id
+              ? {
+                  ...item,
+                  status: canceled ? 'canceled' : 'error',
+                  ...(message ? { error: message } : {})
+                }
+              : item
+          )
+        )
+      })
+      .finally(() => {
+        activeUploadsRef.current -= 1
+        uploadFilesRef.current.delete(task.id)
+        lastProgressAtRef.current.delete(task.id)
+        checkUploadBatchFinished()
+        runUploadQueue()
+      })
+  }
+
+  const handleFiles = (files: FileList | File[]): void => {
     const list = Array.from(files)
     if (list.length === 0) return
-    setUploading(true)
-    for (const file of list) {
-      try {
-        await uploadAsset(file)
-      } catch (error) {
-        toast(`上传「${file.name}」失败：${errorText(error)}`, 'error')
+    const added: UploadTask[] = list.map((file) => {
+      const id = ++uploadSeqRef.current
+      uploadFilesRef.current.set(id, file)
+      return {
+        id,
+        name: file.name,
+        loaded: 0,
+        total: file.size,
+        status: 'pending',
+        controller: new AbortController()
       }
+    })
+    uploadBatchActiveRef.current = true
+    updateUploadTasks((tasks) => [...tasks, ...added])
+    runUploadQueue()
+  }
+
+  const cancelUploadTask = (taskId: number): void => {
+    const task = uploadTasksRef.current.find((item) => item.id === taskId)
+    if (!task) return
+    if (task.status === 'pending') {
+      uploadFilesRef.current.delete(taskId)
+      updateUploadTasks((tasks) =>
+        tasks.map((item) => (item.id === taskId ? { ...item, status: 'canceled' } : item))
+      )
+      runUploadQueue()
+      checkUploadBatchFinished()
+      return
     }
-    setUploading(false)
+    if (task.status === 'uploading') task.controller.abort()
+  }
+
+  const cancelAllUploads = (): void => {
+    for (const task of uploadTasksRef.current) {
+      if (task.status === 'pending') uploadFilesRef.current.delete(task.id)
+      else if (task.status === 'uploading') task.controller.abort()
+    }
+    updateUploadTasks((tasks) =>
+      tasks.map((task) => (task.status === 'pending' ? { ...task, status: 'canceled' } : task))
+    )
+    runUploadQueue()
+    checkUploadBatchFinished()
+  }
+
+  const dismissUploadTasks = (): void => {
+    if (uploadTasksRef.current.some((task) => task.status === 'pending' || task.status === 'uploading')) {
+      return
+    }
+    lastProgressAtRef.current.clear()
+    updateUploadTasks(() => [])
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault()
     setDragging(false)
-    if (event.dataTransfer.files.length > 0) void handleFiles(event.dataTransfer.files)
+    if (event.dataTransfer.files.length > 0) handleFiles(event.dataTransfer.files)
   }
 
   const handleDelete = async (asset: AssetMeta): Promise<void> => {
@@ -293,6 +466,68 @@ export function AssetsPage() {
           选择文件
         </Button>
       </div>
+
+      {uploadTasks.length > 0 ? (
+        <div className="mb-4 space-y-2 rounded-xl border border-line bg-surface p-3">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-ink">
+              上传任务（已完成 {doneUploadCount}/{uploadTasks.length}）
+            </span>
+            <div className="flex items-center gap-2">
+              {uploading ? (
+                <Button size="sm" variant="ghost" onClick={cancelAllUploads}>
+                  全部取消
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={dismissUploadTasks}>
+                  关闭
+                </Button>
+              )}
+            </div>
+          </div>
+          <ul className="max-h-48 space-y-1.5 overflow-auto">
+            {uploadTasks.map((task) => {
+              const active = task.status === 'pending' || task.status === 'uploading'
+              const percent =
+                task.total > 0
+                  ? Math.min(100, Math.round((task.loaded / task.total) * 100))
+                  : task.status === 'done'
+                    ? 100
+                    : 0
+              return (
+                <li key={task.id} className="rounded-lg border border-line px-2 py-1.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-ink" title={task.name}>
+                      {task.name}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-muted">
+                      {task.status === 'uploading'
+                        ? `${UPLOAD_STATUS_TEXT[task.status]} ${percent}%`
+                        : UPLOAD_STATUS_TEXT[task.status]}
+                    </span>
+                    {active ? (
+                      <Button size="sm" variant="ghost" onClick={() => cancelUploadTask(task.id)}>
+                        取消
+                      </Button>
+                    ) : null}
+                  </div>
+                  {active ? (
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-raised">
+                      <div
+                        className="h-full rounded-full bg-accent transition-[width]"
+                        style={{ width: `${task.status === 'pending' ? 0 : percent}%` }}
+                      />
+                    </div>
+                  ) : null}
+                  {task.status === 'error' && task.error ? (
+                    <p className="mt-1 text-[11px] text-danger">{task.error}</p>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {FILTERS.map((item) => (

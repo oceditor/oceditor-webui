@@ -252,6 +252,37 @@ describe('rpc client', () => {
     rpc.close()
   })
 
+  it('上传支持进度回调与取消（不再发送后续分片）', async () => {
+    const rpc = client()
+    await rpc.connect()
+    const bytes = new Uint8Array(600 * 1024)
+    bytes.fill(1)
+    const progress: Array<[number, number]> = []
+    const controller = new AbortController()
+    const uploading = rpc.upload(
+      'assets.upload',
+      { projectId: 'p1', name: 'big.png', mime: 'image/png' },
+      bytes,
+      {
+        signal: controller.signal,
+        onProgress: (loaded, total) => {
+          progress.push([loaded, total])
+          if (loaded > 0) controller.abort()
+        }
+      }
+    )
+    await expect(uploading).rejects.toMatchObject({ name: 'AbortError' })
+    expect(progress[0]?.[0]).toBeGreaterThan(0)
+    expect(progress[0]?.[1]).toBe(bytes.byteLength)
+    const upload = FakeWebSocket.instances[0]?.uploads.values().next().value as
+      | { chunks: Uint8Array[] }
+      | undefined
+    expect(upload?.chunks.length ?? 0).toBeLessThanOrEqual(2)
+    const file = await rpc.download('export.download', { projectId: 'p1', format: 'json' })
+    expect(file.filename).toBe('demo.txt')
+    rpc.close()
+  })
+
   it('连接断开时未完成请求全部失败', async () => {
     const rpc = client()
     await rpc.connect()

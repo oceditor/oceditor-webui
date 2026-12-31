@@ -30,6 +30,7 @@ import { probeServer, CLOSE_CODE_MESSAGES, codeFromCloseCode, type ServerProbe }
 import { CLIENT_VERSION } from '../lib/appVersion'
 import { logDebug, logInfo, logWarn } from '../log/logger'
 import type { DownloadedFile, RpcClient, RpcClientOptions } from './wsClient'
+import { createAbortError, type UploadData, type UploadOptions } from './upload'
 
 type V2Frame = Parameters<typeof protocolV2.encodeFrame>[0]
 type OutboundFrame = Omit<V2Frame, 'connEpoch'> & { connEpoch?: number }
@@ -1068,10 +1069,14 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
   async function upload<T>(
     op: string,
     payload: Record<string, unknown>,
-    bytes: Uint8Array
+    data: UploadData,
+    options: UploadOptions = {}
   ): Promise<T> {
     await ensureConnected()
+    const signal = options.signal
+    if (signal?.aborted) throw createAbortError()
     const reqId = ++counter
+    const total = data instanceof Blob ? data.size : data.byteLength
 
     let resolveReady: (value: unknown) => void = () => undefined
     let rejectReady: (error: unknown) => void = () => undefined
@@ -1095,6 +1100,15 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
       rejectFinal(error)
     }, REQUEST_TIMEOUT) as unknown as number
 
+    const onAbort = (): void => {
+      pending.delete(reqId)
+      clearTimeout(timer)
+      const error = createAbortError()
+      rejectReady(error)
+      rejectFinal(error)
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+
     pending.set(reqId, {
       phase: 'upload-ready',
       timer,
@@ -1107,53 +1121,74 @@ export function createV2RpcClient(options: RpcClientOptions): RpcClient {
     })
 
     try {
-      sendFrame({
-        type: FrameType.REQ,
-        opId: OP_IDS[op as keyof typeof OP_IDS],
-        reqId,
-        payload: encodeCbor({ ...payload, size: bytes.byteLength })
-      })
-    } catch (error) {
-      pending.delete(reqId)
-      clearTimeout(timer)
-      rejectReady(error)
-      rejectFinal(error)
-      throw error
-    }
-
-    const readyInfo = await ready
-    const streamId = typeof readyInfo.streamId === 'number' ? readyInfo.streamId : reqId
-    const maxBytes =
-      typeof readyInfo.maxBytes === 'number' ? readyInfo.maxBytes : PROTOCOL_LIMITS.chunkSize
-    const chunkSize = Math.max(1, Math.min(maxBytes, PROTOCOL_LIMITS.chunkSize))
-    const chunks = bytes.byteLength === 0 ? 1 : Math.ceil(bytes.byteLength / chunkSize)
-
-    for (let seq = 0; seq < chunks; seq += 1) {
-      while (socket && socket.bufferedAmount > BACKPRESSURE_BYTES) {
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      }
-      const offset = seq * chunkSize
-      const end = Math.min(offset + chunkSize, bytes.byteLength)
-      const chunk = bytes.byteLength === 0 ? new Uint8Array(0) : bytes.subarray(offset, end)
       try {
         sendFrame({
-          type: FrameType.STREAM,
+          type: FrameType.REQ,
+          opId: OP_IDS[op as keyof typeof OP_IDS],
           reqId,
-          streamId,
-          seq,
-          payload: chunk,
-          flags: { more: seq + 1 < chunks }
+          payload: encodeCbor({ ...payload, size: total })
         })
       } catch (error) {
         pending.delete(reqId)
         clearTimeout(timer)
+        rejectReady(error)
         rejectFinal(error)
         throw error
       }
-    }
 
-    const result = await final
-    return result as T
+      const readyInfo = await ready
+      if (signal?.aborted) throw createAbortError()
+      const streamId = typeof readyInfo.streamId === 'number' ? readyInfo.streamId : reqId
+      const maxBytes =
+        typeof readyInfo.maxBytes === 'number' ? readyInfo.maxBytes : PROTOCOL_LIMITS.chunkSize
+      const chunkSize = Math.max(1, Math.min(maxBytes, PROTOCOL_LIMITS.chunkSize))
+      const chunks = total === 0 ? 1 : Math.ceil(total / chunkSize)
+
+      let sent = 0
+      for (let seq = 0; seq < chunks; seq += 1) {
+        if (signal?.aborted) throw createAbortError()
+        while (socket && socket.bufferedAmount > BACKPRESSURE_BYTES) {
+          if (signal?.aborted) throw createAbortError()
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        const offset = seq * chunkSize
+        const end = Math.min(offset + chunkSize, total)
+        let chunk: Uint8Array
+        if (total === 0) {
+          chunk = new Uint8Array(0)
+        } else if (data instanceof Blob) {
+          // Blob 输入按分片按需读取，避免整文件常驻内存
+          chunk = new Uint8Array(await data.slice(offset, end).arrayBuffer())
+        } else {
+          chunk = data.subarray(offset, end)
+        }
+        if (signal?.aborted) throw createAbortError()
+        try {
+          sendFrame({
+            type: FrameType.STREAM,
+            reqId,
+            streamId,
+            seq,
+            payload: chunk,
+            flags: { more: seq + 1 < chunks }
+          })
+        } catch (error) {
+          pending.delete(reqId)
+          clearTimeout(timer)
+          rejectFinal(error)
+          throw error
+        }
+        sent = end
+        options.onProgress?.(sent, total)
+      }
+
+      // 协议当前没有显式 cancel 帧：取消后客户端停止发帧并清理 pending，
+      // 服务端按 streamIdleTimeoutMs 回收未完成的流。
+      const result = await final
+      return result as T
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
   }
 
   async function download(op: string, payload?: unknown): Promise<DownloadedFile> {

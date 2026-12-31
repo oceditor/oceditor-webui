@@ -334,4 +334,56 @@ describe('rpc v2 client', () => {
     expect(result.name).toBe('big.png')
     rpc.close()
   })
+
+  it('Blob 输入按分片读取并回报进度', async () => {
+    const rpc = client()
+    await rpc.connect()
+    const bytes = new Uint8Array(600 * 1024)
+    bytes.fill(5)
+    const blob = new Blob([bytes], { type: 'image/png' })
+    const progress: Array<[number, number]> = []
+    const result = await rpc.upload<{ size: number; name: string }>(
+      'assets.upload',
+      { projectId: 'p1', name: 'blob.png', mime: 'image/png' },
+      blob,
+      { onProgress: (loaded, total) => progress.push([loaded, total]) }
+    )
+    expect(result.size).toBe(bytes.byteLength)
+    expect(progress.length).toBeGreaterThan(1)
+    expect(progress[0]?.[1]).toBe(bytes.byteLength)
+    expect(progress[progress.length - 1]).toEqual([bytes.byteLength, bytes.byteLength])
+    rpc.close()
+  })
+
+  it('上传中途取消：拒绝 AbortError，不再发送后续分片且客户端仍可用', async () => {
+    const rpc = client()
+    await rpc.connect()
+    const bytes = new Uint8Array(600 * 1024)
+    bytes.fill(9)
+    const blob = new Blob([bytes], { type: 'image/png' })
+    const controller = new AbortController()
+    const progress: Array<[number, number]> = []
+    await expect(
+      rpc.upload(
+        'assets.upload',
+        { projectId: 'p1', name: 'blob.png', mime: 'image/png' },
+        blob,
+        {
+          signal: controller.signal,
+          onProgress: (loaded, total) => {
+            progress.push([loaded, total])
+            controller.abort()
+          }
+        }
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' })
+
+    const socket = FakeV2Socket.instances[0]!
+    const upload = Array.from(socket.uploads.values())[0]
+    expect(progress.length).toBe(1)
+    expect(upload?.chunks.length ?? 0).toBe(1)
+    const listed = await rpc.call<Array<{ id: string }>>('projects.list', {})
+    expect(listed.map((item) => item.id)).toEqual(['p1', 'p2'])
+    rpc.close()
+  })
 })

@@ -9,6 +9,7 @@ import {
 } from '@oceditor/core'
 import { IndexedDbStore } from '@oceditor/core/browser'
 import { buildExport } from '../lib/exportProject'
+import { createAbortError } from './upload'
 import {
   RepositoryError,
   errorMessage,
@@ -93,9 +94,18 @@ export function createLocalRepository(): Repository {
     readSnapshot: (projectId, snapshotId) => store.readSnapshot(projectId, snapshotId),
     restoreSnapshot: (projectId, snapshotId) => store.restoreSnapshot(projectId, snapshotId),
 
-    async putAsset(projectId, file) {
+    async putAsset(projectId, file, options) {
+      if (options?.signal?.aborted) throw createAbortError()
+      options?.onProgress?.(0, file.size)
       const bytes = new Uint8Array(await file.arrayBuffer())
-      return store.putAsset(projectId, { name: file.name, mime: file.type || 'application/octet-stream', bytes })
+      if (options?.signal?.aborted) throw createAbortError()
+      const meta = await store.putAsset(projectId, {
+        name: file.name,
+        mime: file.type || 'application/octet-stream',
+        bytes
+      })
+      options?.onProgress?.(file.size, file.size)
+      return meta
     },
 
     assetUrl: (projectId, assetId) => store.getAssetUrl(projectId, assetId),

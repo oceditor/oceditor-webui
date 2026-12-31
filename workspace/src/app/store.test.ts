@@ -4,6 +4,7 @@ import {
   MemoryStore,
   RevisionConflictError,
   createCharacter,
+  type AssetMeta,
   type CommitBatch,
   type CommitResult,
   type Project
@@ -564,5 +565,112 @@ describe('草稿、编辑与差异对比优化', () => {
     expect(draft.pending.puts).toHaveLength(1)
     expect(draft.pending.puts[0]?.entity.id).toBe(entity.id)
     expect(Array.isArray(draft.changes)).toBe(true)
+  })
+})
+
+describe('资产上传与索引一致性', () => {
+  function fakeAssetMeta(pid: string, name: string, id = 'ast_test'): AssetMeta {
+    return {
+      id,
+      projectId: pid,
+      name,
+      mime: 'text/plain',
+      size: 5,
+      sha256: '0'.repeat(64),
+      createdAt: new Date().toISOString()
+    }
+  }
+
+  it('瞬态错误自动重试并成功；重复资产不重复写入索引；重新载入由数据源补齐', async () => {
+    let attempts = 0
+    const putAsset = vi.fn(async (pid: string, file: File) => {
+      attempts += 1
+      if (attempts === 1) throw new RepositoryError('网络抖动', 'network_error')
+      return memory.putAsset(pid, {
+        name: file.name,
+        mime: file.type || 'application/octet-stream',
+        bytes: new TextEncoder().encode('hello')
+      })
+    })
+    await openTestProject('remote', { putAsset })
+    const file = new File(['hello'], 'a.txt', { type: 'text/plain' })
+
+    const meta = await useAppStore.getState().uploadAsset(file)
+    expect(attempts).toBe(2)
+    expect(meta.name).toBe('a.txt')
+    let state = useAppStore.getState()
+    expect(state.project!.assetIndex.filter((item) => item.id === meta.id)).toHaveLength(1)
+
+    // 相同内容再次上传：服务端按 sha256 复用，同一 id 不会重复进入索引
+    const duplicate = await useAppStore.getState().uploadAsset(file)
+    expect(duplicate.id).toBe(meta.id)
+    state = useAppStore.getState()
+    expect(state.project!.assetIndex.filter((item) => item.id === meta.id)).toHaveLength(1)
+
+    // assetIndex 权威来源是数据源：重新载入后仍包含该资产
+    await useAppStore.getState().reloadProject()
+    expect(useAppStore.getState().project!.assetIndex.some((item) => item.id === meta.id)).toBe(true)
+  })
+
+  it('取消（AbortError）不重试也不写入索引', async () => {
+    const abortError = new Error('上传已取消')
+    abortError.name = 'AbortError'
+    const putAsset = vi.fn(async (): Promise<AssetMeta> => {
+      throw abortError
+    })
+    await openTestProject('remote', { putAsset })
+    const file = new File(['hello'], 'b.txt', { type: 'text/plain' })
+    await expect(useAppStore.getState().uploadAsset(file)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(putAsset).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().project!.assetIndex).toHaveLength(0)
+  })
+
+  it('上传期间切换工程：不修改新工程的 assetIndex', async () => {
+    const started = deferred<void>()
+    const gate = deferred<AssetMeta>()
+    let uploadedProjectId = ''
+    const putAsset = vi.fn(async (pid: string): Promise<AssetMeta> => {
+      uploadedProjectId = pid
+      started.resolve()
+      return gate.promise
+    })
+    await openTestProject('remote', { putAsset })
+    const originalId = projectId
+    const uploading = useAppStore.getState().uploadAsset(new File(['hello'], 'c.txt'))
+    await started.promise
+
+    const other = await memory.createProject({ name: '另一个工程' })
+    await useAppStore.getState().openProject(other.id)
+    gate.resolve(fakeAssetMeta(uploadedProjectId, 'c.txt', 'ast_switched'))
+    const meta = await uploading
+
+    expect(meta.id).toBe('ast_switched')
+    expect(uploadedProjectId).toBe(originalId)
+    const state = useAppStore.getState()
+    expect(state.project!.id).toBe(other.id)
+    expect(state.project!.assetIndex.some((item) => item.id === 'ast_switched')).toBe(false)
+  })
+
+  it('删除资产期间切换工程：不修改新工程的 assetIndex', async () => {
+    const started = deferred<void>()
+    const gate = deferred<void>()
+    const deleteAsset = vi.fn(async () => {
+      started.resolve()
+      await gate.promise
+    })
+    const { initial } = await openTestProject('remote', { deleteAsset })
+    const asset = fakeAssetMeta(projectId, 'd.txt', 'ast_delete')
+    useAppStore.setState({ project: { ...initial, assetIndex: [asset] } })
+
+    const deleting = useAppStore.getState().deleteAsset(asset.id)
+    await started.promise
+    const other = await memory.createProject({ name: '另一个工程' })
+    await useAppStore.getState().openProject(other.id)
+    gate.resolve()
+    await deleting
+
+    const state = useAppStore.getState()
+    expect(state.project!.id).toBe(other.id)
+    expect(state.project!.assetIndex.some((item) => item.id === asset.id)).toBe(false)
   })
 })
