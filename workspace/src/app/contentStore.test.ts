@@ -9,6 +9,8 @@ import {
 } from '@oceditor/core'
 import { useContentStore } from './contentStore'
 import { useAppStore } from './store'
+import { useProblemsStore } from './problemsStore'
+import { choiceKey } from './conflictMerge'
 import type { Repository } from '../data/repository'
 
 function fakeRepo(store: MemoryStore): Repository {
@@ -77,8 +79,77 @@ describe('contentStore 按需内容逻辑', () => {
     store = new MemoryStore()
     const meta = await store.createProject({ name: '内容测试' })
     pid = meta.id
+    useProblemsStore.setState({ items: [], ignored: {} })
     useAppStore.setState({ repo: fakeRepo(store) })
     await useContentStore.getState().openProject(pid)
+  })
+
+  it('文章冲突生成字段计划，按选择合并并自动维护问题清单', async () => {
+    const novel = useContentStore.getState().shell!.works.find((w) => w.id === 'wrk_default_novel')!
+    await useContentStore.getState().selectWork(novel.id)
+    await useContentStore.getState().createArticle(novel.id, 'document', null, '合并文章')
+    const created = useContentStore.getState().activeArticle!
+
+    useContentStore.getState().updateArticle({ title: '本地标题', contentText: '本地正文' })
+    // 另一端先把标题与摘要改了
+    await store.commitContent(pid, {
+      patches: [
+        {
+          kind: 'document',
+          id: created.id,
+          baseRevision: created.baseRevision,
+          set: { title: '远端标题', summary: '远端摘要' }
+        }
+      ],
+      puts: [],
+      deletes: []
+    })
+    await useContentStore.getState().commitActive()
+
+    const conflict = useContentStore.getState().conflict
+    expect(conflict?.plan).toBeTruthy()
+    expect(conflict?.plan?.conflictCount).toBe(1)
+    expect(conflict?.plan?.localOnlyCount).toBe(1)
+    const titleField = conflict?.plan?.fields.find((field) => field.path === 'title')
+    expect(titleField?.localChanged).toBe(true)
+    expect(titleField?.remoteChanged).toBe(true)
+    const problemId = `article-conflict:${pid}:document:${created.id}`
+    expect(useProblemsStore.getState().items.some((item) => item.id === problemId)).toBe(true)
+
+    // 关窗保留问题项，重新打开冲突向导
+    useContentStore.getState().dismissConflict()
+    expect(useContentStore.getState().conflict).toBeNull()
+    expect(useContentStore.getState().lastConflict).toBeTruthy()
+    expect(useProblemsStore.getState().items.some((item) => item.id === problemId)).toBe(true)
+    useContentStore.getState().showArticleConflict()
+    expect(useContentStore.getState().conflict).toBeTruthy()
+
+    // 双方都改过的字段未选择时报错且不提交
+    await useContentStore.getState().resolveArticleConflict({})
+    expect(useContentStore.getState().activeArticle?.error).toContain('两侧都被修改')
+    expect(useContentStore.getState().conflict).toBeTruthy()
+
+    // 选择保留本地标题，本地正文也一并保留，远端摘要不动
+    await useContentStore.getState().resolveArticleConflict({
+      [choiceKey('article', 'title')]: 'local'
+    })
+    const resolved = useContentStore.getState()
+    expect(resolved.conflict).toBeNull()
+    expect(resolved.lastConflict).toBeNull()
+    expect(resolved.activeArticle?.entity).toMatchObject({
+      title: '本地标题',
+      contentText: '本地正文',
+      summary: '远端摘要'
+    })
+    expect(resolved.activeArticle?.dirtyFields).toEqual({})
+    expect(resolved.activeArticle?.saveState).toBe('saved')
+    const saved = (await store.readArticle(pid, 'document', created.id)) as unknown as {
+      title: string
+      summary: string
+    }
+    expect(saved.title).toBe('本地标题')
+    expect(saved.summary).toBe('远端摘要')
+    expect(useProblemsStore.getState().items.some((item) => item.id === problemId)).toBe(false)
   })
 
   it('打开工程只加载 shell 与默认作品根节点，按需创建并增量保存文章', async () => {

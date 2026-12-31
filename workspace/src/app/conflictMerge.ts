@@ -141,7 +141,7 @@ const FIELD_LABELS: Record<string, string> = {
   coverAssetId: '封面'
 }
 
-function display(value: unknown): string {
+export function displayValue(value: unknown): string {
   if (value === undefined || value === null) return ''
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
@@ -155,7 +155,7 @@ function display(value: unknown): string {
           if (typeof record.title === 'string') return record.title
           return JSON.stringify(item)
         }
-        return display(item)
+        return displayValue(item)
       })
       .join('、')
   }
@@ -163,6 +163,17 @@ function display(value: unknown): string {
     return JSON.stringify(value)
   } catch {
     return String(value)
+  }
+}
+
+/** 统一的值比较：undefined 与 null 视为等同，其余按 JSON 结构比较。 */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true
+  try {
+    return JSON.stringify(a) === JSON.stringify(b)
+  } catch {
+    return false
   }
 }
 
@@ -199,8 +210,8 @@ function buildField(
   arrayMode: boolean
 ): ConflictField | null {
   if (jsonOf(localValue) === jsonOf(remoteValue)) return null
-  const localText = cap(display(localValue))
-  const remoteText = cap(display(remoteValue))
+  const localText = cap(displayValue(localValue))
+  const remoteText = cap(displayValue(remoteValue))
   if (arrayMode) {
     const localCount = Array.isArray(localValue) ? localValue.length : 0
     const remoteCount = Array.isArray(remoteValue) ? remoteValue.length : 0
@@ -469,15 +480,93 @@ export function resolveFieldSide(field: ConflictField, itemId: string, choices: 
   return choices[choiceKey(itemId, field.path)] ?? fieldDefaultSide(field)
 }
 
+/** 一组字段里尚未决定的字段数量。 */
+export function countUnresolvedFields(
+  fields: ConflictField[],
+  itemId: string,
+  choices: Record<string, MergeSide>
+): number {
+  let count = 0
+  for (const field of fields) {
+    if (resolveFieldSide(field, itemId, choices) === null) count += 1
+  }
+  return count
+}
+
 /** 尚未决定的字段数量。 */
 export function countUnresolved(plan: ConflictPlan, choices: Record<string, MergeSide>): number {
   let count = 0
   for (const item of plan.items) {
-    for (const field of item.fields) {
-      if (resolveFieldSide(field, item.id, choices) === null) count += 1
-    }
+    count += countUnresolvedFields(item.fields, item.id, choices)
   }
   return count
+}
+
+export const ARTICLE_CONFLICT_ITEM_ID = 'article'
+
+/** 文章级冲突计划：字段模型与项目级共用 ConflictField，选择键为 article|<key>。 */
+export interface ArticleConflictPlan {
+  fields: ConflictField[]
+  localOnlyCount: number
+  remoteOnlyCount: number
+  conflictCount: number
+}
+
+/**
+ * 按 base / local / remote 三方生成文章字段冲突计划。
+ * 只遍历本地改动过的字段（远端其他字段会作为合并基底原样保留）。
+ */
+export function buildArticleConflictPlan(
+  baseEntity: Record<string, unknown>,
+  localFields: Record<string, unknown>,
+  remoteEntity: Record<string, unknown>,
+  labels: Record<string, string> = {}
+): ArticleConflictPlan {
+  const fields: ConflictField[] = []
+  let localOnlyCount = 0
+  let remoteOnlyCount = 0
+  let conflictCount = 0
+  for (const [key, localValue] of Object.entries(localFields)) {
+    const baseValue = baseEntity[key]
+    const remoteValue = remoteEntity[key]
+    const localChanged = !sameJson(localValue, baseValue)
+    const remoteChanged = !sameJson(remoteValue, baseValue)
+    if (sameJson(localValue, remoteValue)) continue
+    fields.push({
+      path: key,
+      label: labels[key] ?? key,
+      base: cap(displayValue(baseValue)),
+      local: cap(displayValue(localValue)),
+      remote: cap(displayValue(remoteValue)),
+      localChanged,
+      remoteChanged
+    })
+    if (localChanged && remoteChanged) conflictCount += 1
+    else if (localChanged) localOnlyCount += 1
+    else remoteOnlyCount += 1
+  }
+  return { fields, localOnlyCount, remoteOnlyCount, conflictCount }
+}
+
+/**
+ * 按字段选择计算需要写回远端基底的文章字段集合。
+ * 双方都改过且未选择的字段会抛出带中文说明的错误。
+ */
+export function applyArticleConflictChoices(
+  localFields: Record<string, unknown>,
+  plan: ArticleConflictPlan,
+  choices: Record<string, MergeSide>
+): Record<string, unknown> {
+  const setFields: Record<string, unknown> = {}
+  for (const field of plan.fields) {
+    const side = resolveFieldSide(field, ARTICLE_CONFLICT_ITEM_ID, choices)
+    if (side === null) {
+      throw new Error(`「${field.label}」在两侧都被修改，请选择保留本地还是远端`)
+    }
+    if (side !== 'local') continue
+    setFields[field.path] = localFields[field.path]
+  }
+  return setFields
 }
 
 function collectionOf(project: Project, kind: EntityKind): Entity[] {

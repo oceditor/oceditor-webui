@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { createCharacter, createProject, diffProject, type Project } from '@oceditor/core'
-import { applyConflictChoices, buildConflictPlan, choiceKey, countUnresolved } from './conflictMerge'
+import {
+  ARTICLE_CONFLICT_ITEM_ID,
+  applyArticleConflictChoices,
+  applyConflictChoices,
+  buildArticleConflictPlan,
+  buildConflictPlan,
+  choiceKey,
+  countUnresolved,
+  displayValue,
+  sameJson
+} from './conflictMerge'
 
 function setup(): { base: Project; characterId: string } {
   const base = createProject({ name: '星海' })
@@ -141,5 +151,70 @@ describe('项目级冲突三方对比', () => {
     expect(resolved.project.settings.categories.some((item) => item.id === 'cat_new')).toBe(true)
     expect(resolved.settings?.theme).toBeUndefined()
     expect(resolved.settings?.categories).toBeTruthy()
+  })
+})
+
+describe('文章级冲突三方对比（复用 conflictMerge 纯函数）', () => {
+  const base = { title: '原标题', summary: '原摘要', contentText: '原文' }
+
+  it('仅本地改与仅远端改的字段自动采用改动侧，计数正确', () => {
+    const localFields = { title: '本地标题', summary: '原摘要', contentText: '原文' }
+    const remote = { title: '原标题', summary: '远端摘要', contentText: '原文' }
+    const plan = buildArticleConflictPlan(base, localFields, remote, { title: '标题', summary: '摘要' })
+    expect(plan.localOnlyCount).toBe(1)
+    expect(plan.remoteOnlyCount).toBe(1)
+    expect(plan.conflictCount).toBe(0)
+    expect(plan.fields.map((field) => field.path)).toEqual(['title', 'summary'])
+    expect(plan.fields.find((field) => field.path === 'title')?.label).toBe('标题')
+    expect(plan.fields.find((field) => field.path === 'summary')?.label).toBe('摘要')
+    expect(applyArticleConflictChoices(localFields, plan, {})).toEqual({ title: '本地标题' })
+  })
+
+  it('双方都改过的字段必须选择，选择哪侧就写回哪侧', () => {
+    const localFields = { title: '本地标题' }
+    const remote = { title: '远端标题' }
+    const plan = buildArticleConflictPlan(base, localFields, remote, { title: '标题' })
+    expect(plan.conflictCount).toBe(1)
+    expect(plan.localOnlyCount).toBe(0)
+    expect(() => applyArticleConflictChoices(localFields, plan, {})).toThrow(/两侧都被修改/)
+
+    const keepLocal = { [choiceKey(ARTICLE_CONFLICT_ITEM_ID, 'title')]: 'local' as const }
+    expect(applyArticleConflictChoices(localFields, plan, keepLocal)).toEqual({ title: '本地标题' })
+    const keepRemote = { [choiceKey(ARTICLE_CONFLICT_ITEM_ID, 'title')]: 'remote' as const }
+    expect(applyArticleConflictChoices(localFields, plan, keepRemote)).toEqual({})
+  })
+
+  it('显式选择优先于默认侧（与项目级 resolveFieldSide 一致）', () => {
+    const localFields = { title: '本地标题', contentText: '新正文' }
+    const remote = { title: '原标题', contentText: '原文' }
+    const plan = buildArticleConflictPlan(base, localFields, remote)
+    const remoteChoice = { [choiceKey(ARTICLE_CONFLICT_ITEM_ID, 'title')]: 'remote' as const }
+    expect(applyArticleConflictChoices(localFields, plan, remoteChoice)).toEqual({ contentText: '新正文' })
+  })
+
+  it('本地与远端值相同时不进入冲突清单', () => {
+    const localFields = { title: '同值', summary: '原摘要' }
+    const remote = { title: '同值', summary: '原摘要' }
+    const plan = buildArticleConflictPlan(base, localFields, remote)
+    expect(plan.fields).toHaveLength(0)
+    expect(plan.conflictCount).toBe(0)
+  })
+
+  it('共享的 displayValue 与 sameJson 行为一致', () => {
+    expect(displayValue(undefined)).toBe('')
+    expect(displayValue(null)).toBe('')
+    expect(displayValue('文本')).toBe('文本')
+    expect(displayValue(12)).toBe('12')
+    expect(displayValue(['a', 'b'])).toBe('a、b')
+    expect(displayValue([{ name: '甲' }, { label: '乙' }, { title: '丙' }])).toBe('甲、乙、丙')
+    const truncated = buildArticleConflictPlan(
+      { title: '' },
+      { title: '长'.repeat(300) },
+      { title: '短' }
+    )
+    expect(truncated.fields[0]?.local?.length).toBe(201)
+    expect(sameJson(null, undefined)).toBe(true)
+    expect(sameJson({ a: 1 }, { a: 1 })).toBe(true)
+    expect(sameJson({ a: 1 }, { a: 2 })).toBe(false)
   })
 })

@@ -18,7 +18,6 @@ import {
   purgeCandidates,
   repairProject,
   retentionDaysOf,
-  RevisionConflictError,
   type AssetMeta,
   type BatchOp,
   type BranchInput,
@@ -47,6 +46,7 @@ import {
 } from './conflictMerge'
 import { describeError, formatErrorToast } from '../lib/errorText'
 import { publishSaveConflict, publishSaveFailure } from './problemPublishers'
+import { projectRevisionConflict } from './conflictErrors'
 import { useProblemsStore } from './problemsStore'
 import { logDebug, logError, logInfo, logWarn } from '../log/logger'
 import {
@@ -963,7 +963,6 @@ export const useAppStore = create<AppState>((set, get) => {
         pendingCount: pendingCount(),
         ...(nextIndex ? { searchIndex: nextIndex } : {})
       })
-      publishSaveConflict(project.id, null)
       publishSaveFailure(project.id, null)
       if (next && nextIndex) void persistSearchIndex(repo, next, nextIndex)
       commitsSinceSnapshot += 1
@@ -977,10 +976,11 @@ export const useAppStore = create<AppState>((set, get) => {
       const overlayPending = hasPending()
       inFlightCommit = null
       restorePending(snapshot)
-      const conflict = error instanceof RevisionConflictError
-      if (conflict && connection.mode === 'remote') {
+      const conflictError = projectRevisionConflict(error)
+      if (conflictError && connection.mode === 'remote') {
         const localRevision = draftBaseRevision ?? project.revision
-        const placeholder: ConflictInfo = { localRevision, remoteRevision: error.actual }
+        const remoteRevision = conflictError.actual
+        const placeholder: ConflictInfo = { localRevision, remoteRevision }
         set({
           saveState: 'saved',
           saveError: null,
@@ -989,15 +989,13 @@ export const useAppStore = create<AppState>((set, get) => {
           lastConflict: placeholder,
           pendingCount: pendingCount()
         })
-        logWarn('store', `推送冲突：本地基线与服务器不一致（本地 ${localRevision}，服务器 ${error.actual}）`, {
+        logWarn('store', `推送冲突：本地基线与服务器不一致（本地 ${localRevision}，服务器 ${remoteRevision}）`, {
           projectId: project.id
         })
-        publishSaveConflict(project.id, placeholder)
         const latestProject = get().project ?? project
-        const info = await loadConflictInfo(latestProject, localRevision, error.actual)
-        if (get().project?.id === project.id && get().conflict?.remoteRevision === error.actual) {
+        const info = await loadConflictInfo(latestProject, localRevision, remoteRevision)
+        if (get().project?.id === project.id && get().conflict?.remoteRevision === remoteRevision) {
           set({ conflict: info, lastConflict: info })
-          publishSaveConflict(project.id, info)
         }
         if (overlayPending) scheduleSave()
         return 'conflict'
@@ -1415,7 +1413,6 @@ export const useAppStore = create<AppState>((set, get) => {
           conflict,
           lastConflict: conflict
         })
-        publishSaveConflict(id, conflict)
         publishSaveFailure(id, null)
         logInfo('user', `打开工程「${project.name}」`, {
           projectId: id,
@@ -1800,7 +1797,6 @@ export const useAppStore = create<AppState>((set, get) => {
         lastSavedAt: next.updatedAt,
         lastPushedAt: next.updatedAt
       })
-      publishSaveConflict(project.id, null)
       publishSaveFailure(project.id, null)
       get().toast('已从数据源重新载入工程', 'info')
     },
@@ -1829,7 +1825,6 @@ export const useAppStore = create<AppState>((set, get) => {
         const outcome = await performCommit('manual-push', { forceRevision: conflict.remoteRevision })
         if (outcome === 'ok') {
           set({ conflict: null, lastConflict: null, syncState: 'synced' })
-          publishSaveConflict(project.id, null)
           get().toast('已用本地内容覆盖服务器', 'success')
         } else if (outcome === 'conflict') {
           get().toast('服务器再次发生变化，请重新选择', 'error')
@@ -1866,7 +1861,6 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!hasPending()) {
         // 全部采用远端：本机状态直接对齐远端合并结果
         set({ project: resolution.project, conflict: null, lastConflict: null, syncState: 'synced', pendingCount: 0 })
-        publishSaveConflict(project.id, null)
         get().toast('已采用服务器版本', 'info')
         return
       }
@@ -1879,7 +1873,6 @@ export const useAppStore = create<AppState>((set, get) => {
       const outcome = await performCommit('manual-push', { forceRevision: conflict.remoteRevision })
       if (outcome === 'ok') {
         set({ conflict: null, lastConflict: null, syncState: 'synced' })
-        publishSaveConflict(project.id, null)
         get().toast('已按你的选择合并并推送到服务器', 'success')
       } else if (outcome === 'conflict') {
         get().toast('服务器又发生了变化，请重新确认要保留的内容', 'error')
@@ -1892,7 +1885,6 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!project || !conflict) return
       const info = await loadConflictInfo(project, conflict.localRevision, conflict.remoteRevision)
       set({ conflict: info, lastConflict: info })
-      publishSaveConflict(project.id, info)
     },
 
     showConflict() {
@@ -2044,3 +2036,21 @@ export function projectEntityCount(project: Project | null): number {
 }
 
 configureModNotifier((text, tone) => useAppStore.getState().toast(text, tone))
+
+// 工程冲突的单一数据源：由 conflict/lastConflict 状态推导问题清单，不再在各业务点手工发布。
+useAppStore.subscribe((state, prev) => {
+  const prevId = prev.project?.id ?? null
+  const nextId = state.project?.id ?? null
+  if (prevId && prevId !== nextId) {
+    publishSaveConflict(prevId, null)
+  }
+  if (!nextId) return
+  if (
+    prevId === nextId &&
+    state.conflict === prev.conflict &&
+    state.lastConflict === prev.lastConflict
+  ) {
+    return
+  }
+  publishSaveConflict(nextId, state.conflict ?? state.lastConflict)
+})

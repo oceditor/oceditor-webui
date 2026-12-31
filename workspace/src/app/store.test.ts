@@ -446,6 +446,58 @@ describe('performCommit 成功 / 冲突 / 失败三条路径', () => {
   })
 })
 
+describe('冲突问题清单单一数据源', () => {
+  it('关窗保留问题项、重开可用、重新载入后清除；切换工程清理旧工程项', async () => {
+    let remoteProject: Project | null = null
+    const commit = vi.fn(async (): Promise<CommitResult> => {
+      throw new RevisionConflictError(1, 5)
+    })
+    const { initial } = await openTestProject('remote', {
+      commit,
+      loadMetadataProject: async (id: string) => remoteProject ?? memory.loadProject(id)
+    })
+    const local = createCharacter({ name: '本地角色' })
+    useAppStore.getState().updateEntity('character', local)
+    remoteProject = {
+      ...initial,
+      revision: 5,
+      entities: {
+        ...initial.entities,
+        characters: [...initial.entities.characters, createCharacter({ name: '远端角色' })]
+      }
+    }
+    await useAppStore.getState().push('manual-push')
+    await flushMicrotasks()
+
+    const itemId = `save-conflict:${projectId}`
+    expect(useProblemsStore.getState().items.some((item) => item.id === itemId)).toBe(true)
+
+    useAppStore.getState().dismissConflict()
+    expect(useAppStore.getState().conflict).toBeNull()
+    expect(useAppStore.getState().lastConflict).toBeTruthy()
+    expect(useProblemsStore.getState().items.some((item) => item.id === itemId)).toBe(true)
+
+    useAppStore.getState().showConflict()
+    expect(useAppStore.getState().conflict).toEqual(useAppStore.getState().lastConflict)
+
+    // 重新载入：冲突与问题项均清除
+    await useAppStore.getState().reloadProject()
+    expect(useAppStore.getState().conflict).toBeNull()
+    expect(useAppStore.getState().lastConflict).toBeNull()
+    expect(useProblemsStore.getState().items.some((item) => item.id === itemId)).toBe(false)
+
+    // 再次触发冲突后切换工程：旧工程冲突项被清理
+    useAppStore.getState().updateEntity('character', createCharacter({ name: '再次冲突' }))
+    await useAppStore.getState().push('manual-push')
+    await flushMicrotasks()
+    expect(useProblemsStore.getState().items.some((item) => item.id === itemId)).toBe(true)
+    const other = await memory.createProject({ name: '另一个工程' })
+    remoteProject = null
+    await useAppStore.getState().openProject(other.id)
+    expect(useProblemsStore.getState().items.some((item) => item.id === itemId)).toBe(false)
+  })
+})
+
 describe('草稿、编辑与差异对比优化', () => {
   it('updateEntity 浅拷贝：未改动实体保持引用、旧工程不被修改', async () => {
     await openTestProject('local')

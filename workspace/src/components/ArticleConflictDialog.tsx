@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ARTICLE_FIELD_LABELS, useContentStore, type ContentArticleKind } from '../app/contentStore'
-import type { MergeSide } from '../app/conflictMerge'
+import {
+  ARTICLE_CONFLICT_ITEM_ID,
+  buildArticleConflictPlan,
+  choiceKey,
+  countUnresolvedFields,
+  resolveFieldSide,
+  type ArticleConflictPlan,
+  type MergeSide
+} from '../app/conflictMerge'
 import { Button, Modal, cn } from './ui'
 
 const KIND_LABELS: Record<ContentArticleKind, string> = {
@@ -8,37 +16,6 @@ const KIND_LABELS: Record<ContentArticleKind, string> = {
   worldEntry: '条目',
   currency: '货币',
   chart: '五维图'
-}
-
-interface ArticleField {
-  key: string
-  label: string
-  base: string
-  local: string
-  remote: string
-  localChanged: boolean
-  remoteChanged: boolean
-}
-
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  try {
-    return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-  } catch {
-    return false
-  }
-}
-
-function display(value: unknown): string {
-  if (value === undefined || value === null) return ''
-  if (typeof value === 'string') return value.length > 200 ? `${value.slice(0, 200)}…` : value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  try {
-    const text = JSON.stringify(value)
-    return text.length > 200 ? `${text.slice(0, 200)}…` : text
-  } catch {
-    return String(value)
-  }
 }
 
 /** 实体级冲突弹窗：按字段对比本地与远端各自的改动，逐字段选择后合并提交。 */
@@ -64,41 +41,29 @@ export function ArticleConflictDialog() {
     setBusy(false)
   }, [resetKey])
 
-  const fields = useMemo<ArticleField[]>(() => {
-    if (!conflict) return []
-    if (!conflict.remoteEntity || !active) return []
-    const baseRecord = active.entity as unknown as Record<string, unknown>
-    const remoteRecord = conflict.remoteEntity as unknown as Record<string, unknown>
-    const list: ArticleField[] = []
-    for (const [key, localValue] of Object.entries(conflict.localFields)) {
-      const baseValue = baseRecord[key]
-      const remoteValue = remoteRecord[key]
-      const localChanged = !sameJson(localValue, baseValue)
-      const remoteChanged = !sameJson(remoteValue, baseValue)
-      if (sameJson(localValue, remoteValue)) continue
-      const label =
-        ARTICLE_FIELD_LABELS[key] ?? fieldDefs?.find((def) => def.id === key)?.label ?? key
-      list.push({
-        key,
-        label,
-        base: display(baseValue),
-        local: display(localValue),
-        remote: display(remoteValue),
-        localChanged,
-        remoteChanged
-      })
-    }
-    return list
+  const plan = useMemo<ArticleConflictPlan | null>(() => {
+    if (!conflict) return null
+    if (conflict.plan) return conflict.plan
+    if (!conflict.remoteEntity || !active) return null
+    const labels: Record<string, string> = {}
+    for (const def of fieldDefs ?? []) labels[def.id] = def.label
+    Object.assign(labels, ARTICLE_FIELD_LABELS)
+    return buildArticleConflictPlan(
+      active.entity as unknown as Record<string, unknown>,
+      conflict.localFields,
+      conflict.remoteEntity as unknown as Record<string, unknown>,
+      labels
+    )
   }, [conflict, active, fieldDefs])
 
-  const conflictFields = fields.filter((field) => field.localChanged && field.remoteChanged)
-  const unresolved = conflictFields.filter((field) => !choices[`article|${field.key}`]).length
+  const fields = plan?.fields ?? []
+  const unresolved = plan ? countUnresolvedFields(plan.fields, ARTICLE_CONFLICT_ITEM_ID, choices) : 0
 
   const summary = useMemo(() => {
     let local = 0
     let remote = 0
     for (const field of fields) {
-      const side = choices[`article|${field.key}`] ?? (field.localChanged && !field.remoteChanged ? 'local' : field.localChanged && field.remoteChanged ? null : 'remote')
+      const side = resolveFieldSide(field, ARTICLE_CONFLICT_ITEM_ID, choices)
       if (side === 'local') local += 1
       else if (side === 'remote') remote += 1
     }
@@ -202,21 +167,21 @@ export function ArticleConflictDialog() {
         <div className="space-y-3 text-xs">
           <dl className="grid grid-cols-3 gap-2">
             <div className="rounded-lg border border-line px-3 py-3 text-center">
-              <p className="text-lg font-semibold text-ink">{fields.filter((f) => f.localChanged && !f.remoteChanged).length}</p>
+              <p className="text-lg font-semibold text-ink">{plan?.localOnlyCount ?? 0}</p>
               <p className="mt-0.5 text-[11px] text-muted">仅本地改动</p>
             </div>
             <div className="rounded-lg border border-line px-3 py-3 text-center">
-              <p className="text-lg font-semibold text-ink">{fields.filter((f) => !f.localChanged && f.remoteChanged).length}</p>
+              <p className="text-lg font-semibold text-ink">{plan?.remoteOnlyCount ?? 0}</p>
               <p className="mt-0.5 text-[11px] text-muted">仅远端改动</p>
             </div>
             <div className="rounded-lg border border-warning/50 bg-warning-soft/20 px-3 py-3 text-center">
-              <p className="text-lg font-semibold text-warning">{conflictFields.length}</p>
+              <p className="text-lg font-semibold text-warning">{plan?.conflictCount ?? 0}</p>
               <p className="mt-0.5 text-[11px] text-muted">双方都改过</p>
             </div>
           </dl>
           <ul className="max-h-40 space-y-1 overflow-auto rounded-lg border border-line p-2">
             {fields.map((field) => (
-              <li key={field.key} className="flex items-center justify-between gap-2 rounded bg-raised/60 px-2 py-1">
+              <li key={field.path} className="flex items-center justify-between gap-2 rounded bg-raised/60 px-2 py-1">
                 <span className="truncate text-ink">{field.label}</span>
                 <span className="shrink-0 text-[10px] text-muted">
                   {field.localChanged && field.remoteChanged ? '双方都改过' : field.localChanged ? '仅本地改动' : '仅远端改动'}
@@ -249,11 +214,12 @@ export function ArticleConflictDialog() {
             ) : (
               fields.map((field) => {
                 const both = field.localChanged && field.remoteChanged
-                const side: MergeSide | null =
-                  choices[`article|${field.key}`] ?? (both ? null : field.localChanged ? 'local' : 'remote')
+                const side = resolveFieldSide(field, ARTICLE_CONFLICT_ITEM_ID, choices)
+                const choose = (next: MergeSide) =>
+                  setChoices((prev) => ({ ...prev, [choiceKey(ARTICLE_CONFLICT_ITEM_ID, field.path)]: next }))
                 return (
                   <div
-                    key={field.key}
+                    key={field.path}
                     className={cn(
                       'rounded-lg border px-2.5 py-2',
                       both && side === null ? 'border-warning/60 bg-warning-soft/20' : 'border-line'
@@ -283,7 +249,7 @@ export function ArticleConflictDialog() {
                         <Button
                           size="sm"
                           variant={side === 'local' ? 'primary' : 'outline'}
-                          onClick={() => setChoices((prev) => ({ ...prev, [`article|${field.key}`]: 'local' }))}
+                          onClick={() => choose('local')}
                         >
                           保留本地
                         </Button>
@@ -303,14 +269,14 @@ export function ArticleConflictDialog() {
                         <Button
                           size="sm"
                           variant={side === 'remote' ? 'primary' : 'outline'}
-                          onClick={() => setChoices((prev) => ({ ...prev, [`article|${field.key}`]: 'remote' }))}
+                          onClick={() => choose('remote')}
                         >
                           采用远端
                         </Button>
                       </div>
                     </div>
                     <p className="mt-1.5 text-[10px] text-muted">
-                      修改前（基线）：{field.base.trim() ? field.base : '（无）'}
+                      修改前（基线）：{field.base?.trim() ? field.base : '（无）'}
                     </p>
                   </div>
                 )

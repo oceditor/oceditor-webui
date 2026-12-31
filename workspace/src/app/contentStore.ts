@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 import {
-  ContentRevisionConflictError,
   bindingCreatable,
   computeMovePatch,
   createChartEntry,
@@ -44,7 +43,13 @@ import {
 } from '@oceditor/core'
 import type { Repository } from '../data/repository'
 import { useAppStore } from './store'
-import type { MergeSide } from './conflictMerge'
+import {
+  applyArticleConflictChoices,
+  buildArticleConflictPlan,
+  type ArticleConflictPlan,
+  type MergeSide
+} from './conflictMerge'
+import { contentRevisionConflict } from './conflictErrors'
 import { formatErrorToast } from '../lib/errorText'
 import { publishArticleConflict, publishDraftRecovery } from './problemPublishers'
 import { showVersionMismatch } from './versionMismatchStore'
@@ -104,6 +109,8 @@ export interface ArticleConflictState {
   remoteSummary?: ContentNodeSummary
   /** 远端最新实体（用于逐字段对比与合并）。 */
   remoteEntity?: ContentEntity
+  /** 逐字段对比计划（与项目级冲突共用 conflictMerge 字段模型）。 */
+  plan?: ArticleConflictPlan
 }
 
 export interface ContentSearchState {
@@ -339,15 +346,6 @@ async function deleteDraft(repo: Repository, projectId: string, kind: string, id
   }
 }
 
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  try {
-    return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-  } catch {
-    return false
-  }
-}
-
 function clearTimers(): void {
   if (draftTimer) {
     clearTimeout(draftTimer)
@@ -369,6 +367,25 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       showVersionMismatch(CAPABILITY_CONTENT)
     }
   }
+
+  const articleConflictLabels = (): Record<string, string> => {
+    const labels: Record<string, string> = {}
+    for (const def of get().shell?.settings.fieldDefs ?? []) labels[def.id] = def.label
+    Object.assign(labels, ARTICLE_FIELD_LABELS)
+    return labels
+  }
+
+  const buildArticlePlan = (
+    baseEntity: ContentEntity,
+    localFields: Record<string, unknown>,
+    remoteEntity: ContentEntity
+  ): ArticleConflictPlan =>
+    buildArticleConflictPlan(
+      baseEntity as unknown as Record<string, unknown>,
+      localFields,
+      remoteEntity as unknown as Record<string, unknown>,
+      articleConflictLabels()
+    )
 
   const patchState = async (batch: ContentCommitBatch): Promise<ContentCommitResult> => {
     const c = content()
@@ -456,6 +473,7 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
         expanded: {},
         activeArticle: null,
         conflict: null,
+        lastConflict: null,
         currencies: [],
         chartTemplates: [],
         chartBindings: {},
@@ -719,7 +737,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       if (active && active.saveState === 'dirty') void get().saveDraftNow()
       set({ activeArticle: null, conflict: null, lastConflict: null })
       if (projectId) {
-        publishArticleConflict(projectId, null)
         publishDraftRecovery(projectId, null)
       }
     },
@@ -826,7 +843,8 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       } catch (error) {
         const latest = get().activeArticle
         if (!latest) return
-        if (error instanceof ContentRevisionConflictError) {
+        const conflictError = contentRevisionConflict(error)
+        if (conflictError) {
           let remoteSummary: ContentNodeSummary | undefined
           let remoteEntity: ContentEntity | undefined
           const c = content()
@@ -851,15 +869,17 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
               // ignore
             }
           }
+          const localFields = { ...latest.dirtyFields }
           const conflictState: ArticleConflictState = {
             kind: active.kind,
             id: active.id,
             ...(active.nodeId ? { nodeId: active.nodeId } : {}),
-            localFields: { ...latest.dirtyFields },
+            localFields,
             baseRevision: active.baseRevision,
-            message: error.message,
+            message: conflictError.message,
             ...(remoteSummary ? { remoteSummary } : {}),
-            ...(remoteEntity ? { remoteEntity } : {})
+            ...(remoteEntity ? { remoteEntity } : {}),
+            ...(remoteEntity ? { plan: buildArticlePlan(active.entity, localFields, remoteEntity) } : {})
           }
           set({
             activeArticle: {
@@ -870,7 +890,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
             conflict: conflictState,
             lastConflict: conflictState
           })
-          publishArticleConflict(projectId, conflictState)
           await get().saveDraftNow()
         } else {
           set({
@@ -897,7 +916,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
         conflict: null,
         lastConflict: null
       })
-      publishArticleConflict(projectId, null)
       publishDraftRecovery(projectId, null)
     },
 
@@ -937,7 +955,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
         conflict: null,
         lastConflict: null
       })
-      publishArticleConflict(projectIdSafe, null)
       publishDraftRecovery(projectIdSafe, null)
     },
 
@@ -949,7 +966,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       const activeWorkId = get().activeWorkId
       if (!activeWorkId) {
         set({ conflict: null, lastConflict: null })
-        publishArticleConflict(projectId, null)
         return
       }
       const shell = get().shell
@@ -986,7 +1002,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
       const usedTargetKind: WorkTargetKind | undefined = allowed ? targetKind : undefined
       if (!usedTargetKind) {
         set({ conflict: null, lastConflict: null })
-        publishArticleConflict(projectId, null)
         return
       }
       await patchState({
@@ -1004,7 +1019,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
         set({ activeArticle: { ...latest, dirtyFields: {}, saveState: 'saved', error: undefined } })
       }
       set({ conflict: null, lastConflict: null })
-      publishArticleConflict(projectId, null)
       publishDraftRecovery(projectId, null)
       await get().loadChildren(activeWorkId, parentId ?? null, { force: true })
       await get().openArticle(targetKind, article.id, node.id)
@@ -1025,25 +1039,14 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
           return
         }
       }
-      const base = active.entity as unknown as Record<string, unknown>
-      const remote = remoteEntity as unknown as Record<string, unknown>
-      const setFields: Record<string, unknown> = {}
-      for (const [key, localValue] of Object.entries(conflict.localFields)) {
-        const baseValue = base[key]
-        const remoteValue = remote[key]
-        if (sameJson(remoteValue, baseValue)) {
-          // 远端没改这个字段：直接用本地值
-          if (!sameJson(localValue, remoteValue)) setFields[key] = localValue
-          continue
-        }
-        if (sameJson(localValue, remoteValue)) continue
-        const side = choices[`article|${key}`]
-        if (!side) {
-          const label = ARTICLE_FIELD_LABELS[key] ?? key
-          set({ activeArticle: { ...active, saveState: 'error', error: `「${label}」在两侧都被修改，请选择保留本地还是远端` } })
-          return
-        }
-        if (side === 'local') setFields[key] = localValue
+      const plan = conflict.plan ?? buildArticlePlan(active.entity, conflict.localFields, remoteEntity)
+      let setFields: Record<string, unknown>
+      try {
+        setFields = applyArticleConflictChoices(conflict.localFields, plan, choices)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        set({ activeArticle: { ...active, saveState: 'error', error: message } })
+        return
       }
       if (Object.keys(setFields).length === 0) {
         await deleteDraft(repo(), projectId, conflict.kind, conflict.id)
@@ -1064,7 +1067,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
           conflict: null,
           lastConflict: null
         })
-        publishArticleConflict(projectId, null)
         publishDraftRecovery(projectId, null)
         useAppStore.getState().toast('已采用远端的版本', 'info')
         return
@@ -1101,11 +1103,10 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
           conflict: null,
           lastConflict: null
         })
-        publishArticleConflict(projectId, null)
         publishDraftRecovery(projectId, null)
         useAppStore.getState().toast('已按你的选择合并文章修改', 'success')
       } catch (error) {
-        if (error instanceof ContentRevisionConflictError) {
+        if (contentRevisionConflict(error)) {
           try {
             const latestRemote = await c.readArticle(projectId, conflict.kind, conflict.id)
             const latest = get().activeArticle
@@ -1113,7 +1114,8 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
               ...conflict,
               remoteEntity: latestRemote,
               baseRevision: latestRemote.revision,
-              message: '远端再次更新，请重新选择保留的内容'
+              message: '远端再次更新，请重新选择保留的内容',
+              plan: buildArticlePlan(active.entity, conflict.localFields, latestRemote)
             }
             set({
               conflict: refreshed,
@@ -1123,7 +1125,6 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
                   ? { ...latest, saveState: 'error', error: '远端再次更新，请重新选择保留的内容' }
                   : latest
             })
-            publishArticleConflict(projectId, refreshed)
             useAppStore.getState().toast('远端再次更新，请重新确认要保留的内容', 'error')
             return
           } catch {
@@ -1665,3 +1666,21 @@ export const useContentStore = create<ContentStoreState>((set, get) => {
 
 export type ContentStoreStateType = ContentStoreState
 export type { ContentNodeSummary, ContentListResult, ChartTemplate, ChartEntry, Work, WorkNode, WorkTargetKind, Settings }
+
+// 文章冲突的单一数据源：由 conflict/lastConflict 状态推导问题清单，不再在各业务点手工发布。
+useContentStore.subscribe((state, prev) => {
+  const prevId = prev.projectId
+  const nextId = state.projectId
+  if (prevId && prevId !== nextId) {
+    publishArticleConflict(prevId, null)
+  }
+  if (!nextId) return
+  if (
+    prevId === nextId &&
+    state.conflict === prev.conflict &&
+    state.lastConflict === prev.lastConflict
+  ) {
+    return
+  }
+  publishArticleConflict(nextId, state.conflict ?? state.lastConflict)
+})
