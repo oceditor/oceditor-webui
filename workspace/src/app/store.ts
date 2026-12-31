@@ -588,6 +588,7 @@ function clearDiffAccumulators(): void {
 }
 
 function resetPending(): void {
+  inFlightCommit = null
   pendingPuts = new Map()
   pendingDeletes = new Map()
   pendingSettings = null
@@ -648,46 +649,144 @@ function applyDraft(base: Project, draft: DraftRecord): Project {
   return next
 }
 
-function buildDraftRecord(project: Project, connection: ConnectionState): DraftRecord {
-  return {
-    key: draftKey('remote', connection.url, project.id),
-    projectId: project.id,
-    scope: 'remote',
-    sourceUrl: normalizeSourceUrl(connection.url),
-    baseRevision: draftBaseRevision ?? project.revision,
-    updatedAt: nowIso(),
-    pending: {
-      puts: Array.from(pendingPuts.values()),
-      deletes: Array.from(pendingDeletes.values()),
-      ...(pendingSettings ? { settings: pendingSettings } : {}),
-      ...(pendingProject ? { project: pendingProject } : {})
-    },
-    changes: collectChanges(project),
-    baseSnapshot: { project, savedAt: nowIso() }
-  }
+interface PendingSnapshot {
+  puts: Map<string, CommitBatch['puts'][number]>
+  deletes: Map<string, CommitBatch['deletes'][number]>
+  settings: Partial<Settings> | null
+  project: ProjectMetaPatch | null
+  entityDiff: Map<string, EntityDiffEntry>
+  settingsBefore: Settings | null
+  projectMetaBefore: ProjectMetaFields | null
+  accumulatedChanges: EntityChangeRecord[]
+  baseRevision: number | null
 }
 
-interface PendingSnapshot {
+interface MergedPending {
   puts: Map<string, CommitBatch['puts'][number]>
   deletes: Map<string, CommitBatch['deletes'][number]>
   settings: Partial<Settings> | null
   project: ProjectMetaPatch | null
 }
 
+interface InFlightCommit {
+  projectId: string
+  snapshot: PendingSnapshot
+  changes: EntityChangeRecord[]
+}
+
+let inFlightCommit: InFlightCommit | null = null
+
+/** 提交前快照与提交期间新增（live）待提交项按 key 合并，overlay 永远更新。 */
+function mergePendingWithLive(snapshot: PendingSnapshot): MergedPending {
+  const puts = new Map(snapshot.puts)
+  const deletes = new Map(snapshot.deletes)
+  for (const [key, entry] of pendingDeletes) {
+    puts.delete(key)
+    deletes.set(key, entry)
+  }
+  for (const [key, entry] of pendingPuts) {
+    deletes.delete(key)
+    puts.set(key, entry)
+  }
+  const settings =
+    snapshot.settings || pendingSettings
+      ? { ...(snapshot.settings ?? {}), ...(pendingSettings ?? {}) }
+      : null
+  const project =
+    snapshot.project || pendingProject
+      ? { ...(snapshot.project ?? {}), ...(pendingProject ?? {}) }
+      : null
+  return { puts, deletes, settings, project }
+}
+
+function buildDraftRecord(project: Project, connection: ConnectionState): DraftRecord {
+  const inFlight = inFlightCommit && inFlightCommit.projectId === project.id ? inFlightCommit : null
+  const pending: MergedPending = inFlight
+    ? mergePendingWithLive(inFlight.snapshot)
+    : {
+        puts: pendingPuts,
+        deletes: pendingDeletes,
+        settings: pendingSettings,
+        project: pendingProject
+      }
+  const changes = inFlight
+    ? mergeChanges(inFlight.changes, collectChanges(project))
+    : collectChanges(project)
+  const baseRevision = inFlight
+    ? (inFlight.snapshot.baseRevision ?? project.revision)
+    : (draftBaseRevision ?? project.revision)
+  return {
+    key: draftKey('remote', connection.url, project.id),
+    projectId: project.id,
+    scope: 'remote',
+    sourceUrl: normalizeSourceUrl(connection.url),
+    baseRevision,
+    updatedAt: nowIso(),
+    pending: {
+      puts: Array.from(pending.puts.values()),
+      deletes: Array.from(pending.deletes.values()),
+      ...(pending.settings ? { settings: pending.settings } : {}),
+      ...(pending.project ? { project: pending.project } : {})
+    },
+    changes,
+    baseSnapshot: { project, savedAt: nowIso() }
+  }
+}
+
 function capturePending(): PendingSnapshot {
+  const diff = new Map<string, EntityDiffEntry>()
+  for (const [key, entry] of entityDiff) diff.set(key, { ...entry })
   return {
     puts: new Map(pendingPuts),
     deletes: new Map(pendingDeletes),
     settings: pendingSettings,
-    project: pendingProject
+    project: pendingProject,
+    entityDiff: diff,
+    settingsBefore,
+    projectMetaBefore,
+    accumulatedChanges: accumulatedChanges.slice(),
+    baseRevision: draftBaseRevision
   }
 }
 
+/** 把即将提交的内容从 live 待提交状态中摘出；之后的新编辑只进入新的 live 状态。 */
+function detachPending(): void {
+  pendingPuts = new Map()
+  pendingDeletes = new Map()
+  pendingSettings = null
+  pendingProject = null
+  clearDiffAccumulators()
+}
+
+/** 失败/冲突/中止时把提交前快照与提交期间新增按 key 合并，绝不整体覆盖。 */
 function restorePending(snapshot: PendingSnapshot): void {
-  pendingPuts = snapshot.puts
-  pendingDeletes = snapshot.deletes
-  pendingSettings = snapshot.settings
-  pendingProject = snapshot.project
+  const merged = mergePendingWithLive(snapshot)
+  pendingPuts = merged.puts
+  pendingDeletes = merged.deletes
+  pendingSettings = merged.settings
+  pendingProject = merged.project
+
+  const diff = new Map<string, EntityDiffEntry>()
+  for (const [key, entry] of snapshot.entityDiff) diff.set(key, { ...entry })
+  for (const [key, entry] of entityDiff) {
+    const base = diff.get(key)
+    if (base) {
+      diff.set(key, {
+        kind: entry.kind,
+        ...(base.before !== undefined ? { before: base.before } : {}),
+        ...(entry.after !== undefined ? { after: entry.after } : {})
+      })
+    } else {
+      diff.set(key, { ...entry })
+    }
+  }
+  entityDiff.clear()
+  for (const [key, entry] of diff) entityDiff.set(key, entry)
+
+  if (snapshot.settingsBefore) settingsBefore = snapshot.settingsBefore
+  if (snapshot.projectMetaBefore) projectMetaBefore = snapshot.projectMetaBefore
+  accumulatedChanges = mergeChanges(snapshot.accumulatedChanges, accumulatedChanges)
+  draftBaseRevision = snapshot.baseRevision
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -761,10 +860,10 @@ export const useAppStore = create<AppState>((set, get) => {
     const changes = collectChanges(project)
     const baseBatch: CommitBatch = {
       baseRevision: options.forceRevision ?? draftBaseRevision ?? project.revision,
-      puts: Array.from(pendingPuts.values()),
-      deletes: Array.from(pendingDeletes.values()),
-      ...(pendingSettings ? { settings: pendingSettings } : {}),
-      ...(pendingProject ? { project: pendingProject } : {}),
+      puts: Array.from(snapshot.puts.values()),
+      deletes: Array.from(snapshot.deletes.values()),
+      ...(snapshot.settings ? { settings: snapshot.settings } : {}),
+      ...(snapshot.project ? { project: snapshot.project } : {}),
       ...(get().currentBranchId ? { branchId: get().currentBranchId! } : {}),
       commit: {
         source,
@@ -773,16 +872,25 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
 
+    // 提交前就把待提交内容从 live 状态摘出：钩子等待与网络提交期间的新编辑
+    // 只进入新的 live pending/diff，之后按 key 合并恢复，绝不整体覆盖。
+    detachPending()
+    inFlightCommit = { projectId: project.id, snapshot, changes }
+
     let batch = baseBatch
     try {
       const hooked = await applyCommitHooks(baseBatch, project.id)
       if (hooked.aborted) {
         // 钩子中止时保留待提交内容，避免用户修改被静默丢弃。
+        const overlayPending = hasPending()
+        inFlightCommit = null
+        restorePending(snapshot)
         set({
           saveState: hasPending() ? 'dirty' : 'saved',
           saveError: null,
           pendingCount: pendingCount()
         })
+        if (overlayPending) scheduleSave()
         get().toast(`提交被模组中止：${hooked.reason ?? '未说明原因'}`, 'error')
         return 'error'
       }
@@ -803,14 +911,11 @@ export const useAppStore = create<AppState>((set, get) => {
     } catch {
       // 钩子基础设施异常不阻断用户提交，批次保持原样。
     }
-    pendingPuts = new Map()
-    pendingDeletes = new Map()
-    pendingSettings = null
-    pendingProject = null
-    set({ saveState: 'saving', saveError: null, pendingCount: 0 })
+    set({ saveState: 'saving', saveError: null, pendingCount: pendingCount() })
 
     try {
       const result = await repo.commit(project.id, batch)
+      inFlightCommit = null
       const current = get().project
       const next =
         current && current.id === project.id
@@ -821,9 +926,18 @@ export const useAppStore = create<AppState>((set, get) => {
         'store',
         `已${source === 'manual-push' || source === 'auto-push' ? '推送' : '保存'}到数据源（变更 ${changes.length} 项，revision=${result.revision}，耗时=${Date.now() - requestStartedAt}ms）`
       )
-      clearDiffAccumulators()
+      const nextHasPending = hasPending()
       if (connection.mode === 'remote') {
-        await draftStore.delete(draftKey('remote', connection.url, project.id)).catch(() => undefined)
+        const key = draftKey('remote', connection.url, project.id)
+        if (nextHasPending) {
+          // 提交期间又有新编辑：保留并重写草稿（新基线 + 新待推送内容）
+          const draftProject = next ?? current
+          if (draftProject) {
+            void draftStore.put(buildDraftRecord(draftProject, connection)).catch(() => undefined)
+          }
+        } else {
+          await draftStore.delete(key).catch(() => undefined)
+        }
       }
       const currentIndex = get().searchIndex
       const nextIndex = next
@@ -838,11 +952,11 @@ export const useAppStore = create<AppState>((set, get) => {
         : currentIndex
       set({
         project: next,
-        saveState: hasPending() ? 'dirty' : 'saved',
+        saveState: nextHasPending ? 'dirty' : 'saved',
         saveError: null,
         lastSavedAt: result.committedAt,
         lastPushedAt: result.committedAt,
-        syncState: 'synced',
+        syncState: connection.mode === 'remote' && nextHasPending ? 'pending' : 'synced',
         conflict: null,
         lastConflict: null,
         pendingCount: pendingCount(),
@@ -856,9 +970,11 @@ export const useAppStore = create<AppState>((set, get) => {
         commitsSinceSnapshot = 0
         void get().createSnapshot('自动快照').catch(() => undefined)
       }
-      if (hasPending()) scheduleSave()
+      if (nextHasPending) scheduleSave()
       return 'ok'
     } catch (error) {
+      const overlayPending = hasPending()
+      inFlightCommit = null
       restorePending(snapshot)
       const conflict = error instanceof RevisionConflictError
       if (conflict && connection.mode === 'remote') {
@@ -876,11 +992,13 @@ export const useAppStore = create<AppState>((set, get) => {
           projectId: project.id
         })
         publishSaveConflict(project.id, placeholder)
-        const info = await loadConflictInfo(project, localRevision, error.actual)
+        const latestProject = get().project ?? project
+        const info = await loadConflictInfo(latestProject, localRevision, error.actual)
         if (get().project?.id === project.id && get().conflict?.remoteRevision === error.actual) {
           set({ conflict: info, lastConflict: info })
           publishSaveConflict(project.id, info)
         }
+        if (overlayPending) scheduleSave()
         return 'conflict'
       }
       const offline = error instanceof RepositoryError && error.code === 'network_error'
@@ -893,6 +1011,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (connection.mode === 'local') get().toast(formatErrorToast(error, '保存失败'), 'error')
       if (connection.mode === 'local') publishSaveFailure(project.id, formatErrorToast(error, '保存失败'))
       logError('store', `保存失败：${formatErrorToast(error)}`, { projectId: project.id, offline })
+      if (overlayPending) scheduleSave()
       return offline ? 'offline' : 'error'
     }
   }
@@ -1570,6 +1689,8 @@ export const useAppStore = create<AppState>((set, get) => {
       clearTimer()
       const { project, connection } = get()
       if (!project) return
+      // 提交进行中：草稿由提交结束逻辑统一补写，避免只写出 overlay 的不完整草稿
+      if (inFlightCommit) return
       if (!hasPending()) return
       if (connection.mode === 'local') {
         await performCommit('local')

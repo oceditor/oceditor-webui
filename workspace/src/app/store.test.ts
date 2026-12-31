@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  MemoryStore,
+  RevisionConflictError,
+  createCharacter,
+  type CommitBatch,
+  type CommitResult,
+  type Project
+} from '@oceditor/core'
+import { useAppStore } from './store'
+import { useProblemsStore } from './problemsStore'
+import { EMPTY_AUTH } from '../data/connectionAuth'
+import { RepositoryError, type Repository } from '../data/repository'
+
+type StoredDraft = { key: string; projectId?: string; [key: string]: unknown }
+
+const draftStorage = vi.hoisted(() => new Map<string, StoredDraft>())
+
+vi.mock('@oceditor/core/browser', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@oceditor/core/browser')>()
+  class MemoryDraftStore {
+    async get(key: string) {
+      return draftStorage.get(key)
+    }
+    async list() {
+      return Array.from(draftStorage.values())
+    }
+    async put(record: { key: string; projectId?: string; [key: string]: unknown }) {
+      draftStorage.set(record.key, record)
+    }
+    async delete(key: string) {
+      draftStorage.delete(key)
+    }
+    async deleteProject(projectId: string) {
+      for (const [key, record] of draftStorage) {
+        if (record.projectId === projectId) draftStorage.delete(key)
+      }
+    }
+    async close() {
+      return
+    }
+  }
+  return { ...actual, DraftStore: MemoryDraftStore }
+})
+
+type RepoOverrides = Partial<
+  Pick<Repository, 'commit' | 'loadMetadataProject' | 'putAsset' | 'deleteAsset' | 'loadProject'>
+>
+
+function fakeRepo(store: MemoryStore, mode: 'local' | 'remote', overrides: RepoOverrides = {}): Repository {
+  return {
+    mode,
+    label: 'memory',
+    content: store as unknown as Repository['content'],
+    loadMetadataProject: (id: string) => store.loadProject(id),
+    listProjects: () => store.listProjects(),
+    createProject: (input: { name: string; description?: string }) => store.createProject(input),
+    renameProject: (id: string, name: string, description?: string) =>
+      store.renameProject(id, name, description),
+    deleteProject: (id: string) => store.deleteProject(id),
+    listTrashedProjects: () => store.listTrashedProjects(),
+    restoreProject: (id: string) => store.restoreProject(id),
+    purgeProject: (id: string) => store.purgeProject(id),
+    loadProject: (id: string) => store.loadProject(id),
+    commit: (pid: string, batch: CommitBatch) => store.commit(pid, batch),
+    updateSettings: (pid: string, settings, rev) => store.updateSettings(pid, settings, rev),
+    listCommits: (pid: string, options) => store.listCommits(pid, options),
+    readCommit: (pid: string, cid: string) => store.readCommit(pid, cid),
+    listBranches: (pid: string) => store.listBranches(pid),
+    createBranch: (pid: string, input) => store.createBranch(pid, input),
+    updateBranch: (pid: string, bid: string, patch) => store.updateBranch(pid, bid, patch),
+    deleteBranch: (pid: string, bid: string) => store.deleteBranch(pid, bid),
+    switchBranch: (pid: string, bid: string) => store.switchBranch(pid, bid),
+    readSearchCache: (pid: string) => store.readSearchCache(pid),
+    writeSearchCache: (record) => store.writeSearchCache(record),
+    listBackups: async () => ({ enabled: false, intervalHours: 0, retain: 0, backups: [] }),
+    createBackup: async () => {
+      throw new Error('no')
+    },
+    deleteBackup: async () => undefined,
+    restoreBackup: async () => undefined,
+    listSnapshots: (pid: string) => store.listSnapshots(pid),
+    createSnapshot: (pid: string, label?: string) => store.createSnapshot(pid, label),
+    readSnapshot: (pid: string, sid: string) => store.readSnapshot(pid, sid),
+    restoreSnapshot: (pid: string, sid: string) => store.restoreSnapshot(pid, sid),
+    putAsset: async () => {
+      throw new Error('no')
+    },
+    assetUrl: () => Promise.resolve(''),
+    deleteAsset: async () => undefined,
+    getUsage: () => store.getUsage(),
+    exportProject: async () => {
+      throw new Error('no')
+    },
+    importProject: async () => {
+      throw new Error('no')
+    },
+    testConnection: async () => ({
+      url: 'memory',
+      status: 'local',
+      version: 'test',
+      dataDir: '',
+      uptime: 0
+    }),
+    dispose: () => undefined,
+    ...overrides
+  } as Repository
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+let memory: MemoryStore
+let projectId: string
+
+async function openTestProject(
+  mode: 'local' | 'remote',
+  overrides: RepoOverrides = {}
+): Promise<{ repo: Repository; initial: Project }> {
+  memory = new MemoryStore()
+  const meta = await memory.createProject({ name: '测试工程' })
+  projectId = meta.id
+  const repo = fakeRepo(memory, mode, overrides)
+  useAppStore.setState({
+    repo,
+    connection: {
+      mode,
+      url: mode === 'remote' ? 'ws://memory:4318' : '',
+      auth: EMPTY_AUTH
+    },
+    projectAccess: null,
+    conflict: null,
+    lastConflict: null,
+    toasts: []
+  })
+  await useAppStore.getState().openProject(projectId)
+  return { repo, initial: useAppStore.getState().project! }
+}
+
+const flushMicrotasks = async (): Promise<void> => {
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+beforeEach(() => {
+  draftStorage.clear()
+  memory = new MemoryStore()
+  useProblemsStore.setState({ items: [], ignored: {} })
+})
+
+afterEach(() => {
+  useAppStore.getState().closeProject()
+  useProblemsStore.setState({ items: [], ignored: {} })
+  vi.restoreAllMocks()
+})
+
+describe('performCommit 提交期间的新编辑', () => {
+  it('失败路径：提交前编辑与期间新编辑都保留，不丢失', async () => {
+    const gate = deferred<CommitResult>()
+    const started = deferred<void>()
+    let calls = 0
+    const commit = vi.fn(async (pid: string, batch: CommitBatch): Promise<CommitResult> => {
+      calls += 1
+      if (calls === 1) {
+        started.resolve()
+        return gate.promise
+      }
+      return memory.commit(pid, batch)
+    })
+    await openTestProject('remote', { commit })
+
+    const entity = createCharacter({ name: '角色甲' })
+    useAppStore.getState().updateEntity('character', entity)
+    const pushPromise = useAppStore.getState().push('manual-push')
+    await started.promise
+
+    // 提交进行中继续编辑同一实体，并新增另一个实体
+    useAppStore.getState().updateEntity('character', { ...entity, name: '角色甲-提交期间改名' })
+    const second = createCharacter({ name: '角色乙' })
+    useAppStore.getState().updateEntity('character', second)
+
+    gate.reject(new RepositoryError('服务器不可达', 'network_error'))
+    await pushPromise
+
+    let state = useAppStore.getState()
+    expect(state.syncState).toBe('offline')
+    expect(state.pendingCount).toBe(2)
+    expect(state.project!.entities.characters.find((item) => item.id === entity.id)?.name).toBe(
+      '角色甲-提交期间改名'
+    )
+    expect(state.project!.entities.characters.some((item) => item.id === second.id)).toBe(true)
+
+    // 重试推送：两条都是最新值，且成功清空 pending
+    const retry = useAppStore.getState().push('manual-push')
+    await retry
+    state = useAppStore.getState()
+    expect(state.syncState).toBe('synced')
+    expect(state.pendingCount).toBe(0)
+    expect(state.project!.revision).toBe(2)
+    const saved = await memory.loadProject(projectId)
+    expect(saved.entities.characters.find((item) => item.id === entity.id)?.name).toBe(
+      '角色甲-提交期间改名'
+    )
+    expect(saved.entities.characters.some((item) => item.id === second.id)).toBe(true)
+    const secondBatch = commit.mock.calls[1]?.[1] as CommitBatch
+    expect(secondBatch.puts).toHaveLength(2)
+    expect(secondBatch.baseRevision).toBe(1)
+  })
+
+  it('成功路径：提交期间的新编辑保留为下一次待提交，草稿同步重写', async () => {
+    const gate = deferred<CommitResult>()
+    const started = deferred<void>()
+    const batches: CommitBatch[] = []
+    let revision = 1
+    const commit = vi.fn(async (_pid: string, batch: CommitBatch): Promise<CommitResult> => {
+      batches.push(batch)
+      if (batches.length === 1) {
+        started.resolve()
+        const result = await gate.promise
+        revision = result.revision
+        return result
+      }
+      revision += 1
+      return { revision, committedAt: new Date().toISOString() }
+    })
+    await openTestProject('remote', { commit })
+
+    const entity = createCharacter({ name: '角色甲' })
+    useAppStore.getState().updateEntity('character', entity)
+    const pushPromise = useAppStore.getState().push('manual-push')
+    await started.promise
+
+    useAppStore.getState().updateEntity('character', { ...entity, name: '角色甲-提交期间改名' })
+    gate.resolve({ revision: 2, committedAt: new Date().toISOString() })
+    await pushPromise
+    await flushMicrotasks()
+
+    let state = useAppStore.getState()
+    expect(state.project!.revision).toBe(2)
+    expect(state.pendingCount).toBe(1)
+    expect(state.saveState).toBe('dirty')
+    expect(state.syncState).toBe('pending')
+    expect(state.lastPushedAt).not.toBeNull()
+    expect(draftStorage.size).toBe(1)
+    const draft = Array.from(draftStorage.values()).find((item) => item.projectId === projectId) as unknown as {
+      baseRevision: number
+      pending: { puts: Array<{ entity: { id: string; name?: string } }> }
+    }
+    expect(draft.baseRevision).toBe(2)
+    expect(draft.pending.puts).toHaveLength(1)
+    expect(draft.pending.puts[0]?.entity.name).toBe('角色甲-提交期间改名')
+
+    // 第二次推送只应发送期间的新编辑（最新值）
+    await useAppStore.getState().push('manual-push')
+    state = useAppStore.getState()
+    expect(state.pendingCount).toBe(0)
+    expect(state.project!.revision).toBe(3)
+    expect(batches[1]?.baseRevision).toBe(2)
+    expect(batches[1]?.puts).toHaveLength(1)
+    expect((batches[1]?.puts[0]?.entity as { name?: string }).name).toBe('角色甲-提交期间改名')
+  })
+
+  it('冲突路径：期间新编辑进入冲突计划与 pending', async () => {
+    const gate = deferred<CommitResult>()
+    const started = deferred<void>()
+    let remoteForConflict: Project | null = null
+    const commit = vi.fn(async (): Promise<CommitResult> => {
+      started.resolve()
+      return gate.promise
+    })
+    await openTestProject('remote', {
+      commit,
+      loadMetadataProject: async (id: string) =>
+        remoteForConflict ?? memory.loadProject(id)
+    })
+
+    const entity = createCharacter({ name: '角色甲' })
+    useAppStore.getState().updateEntity('character', entity)
+    const pushPromise = useAppStore.getState().push('manual-push')
+    await started.promise
+
+    const overlayEntity = createCharacter({ name: '角色丙' })
+    useAppStore.getState().updateEntity('character', overlayEntity)
+
+    // 远端在本地之后又修改了一次（revision 5）
+    const base = await memory.loadProject(projectId)
+    remoteForConflict = {
+      ...base,
+      revision: 5,
+      entities: {
+        ...base.entities,
+        characters: [...base.entities.characters, createCharacter({ name: '远端新增角色' })]
+      }
+    }
+    gate.reject(new RevisionConflictError(1, 5))
+    await pushPromise
+    await flushMicrotasks()
+
+    const state = useAppStore.getState()
+    expect(state.syncState).toBe('conflict')
+    expect(state.conflict?.localRevision).toBe(1)
+    expect(state.conflict?.remoteRevision).toBe(5)
+    expect(state.conflict?.remoteProject).toBeTruthy()
+    const plan = state.conflict?.plan
+    expect(plan).toBeTruthy()
+    const labels = plan!.items.map((item) => item.label).join('|')
+    expect(labels).toContain('角色甲')
+    expect(labels).toContain('角色丙')
+    expect(labels).toContain('远端新增角色')
+    expect(state.pendingCount).toBe(2)
+    expect(state.project!.entities.characters.some((item) => item.id === overlayEntity.id)).toBe(true)
+  })
+})
