@@ -320,3 +320,128 @@ describe('performCommit 提交期间的新编辑', () => {
     expect(state.project!.entities.characters.some((item) => item.id === overlayEntity.id)).toBe(true)
   })
 })
+
+describe('performCommit 成功 / 冲突 / 失败三条路径', () => {
+  it('成功：revision 更新、pending 清空、searchIndex 更新、草稿清理', async () => {
+    await openTestProject('remote')
+    const entity = createCharacter({ name: '搜索测试角色' })
+    useAppStore.getState().updateEntity('character', entity)
+    const beforeSearch = useAppStore.getState().searchIndex!.documentCount
+
+    await useAppStore.getState().push('manual-push')
+
+    const state = useAppStore.getState()
+    expect(state.project!.revision).toBe(2)
+    expect(state.project!.updatedAt).toBe(state.lastSavedAt)
+    expect(state.pendingCount).toBe(0)
+    expect(state.saveState).toBe('saved')
+    expect(state.syncState).toBe('synced')
+    expect(state.conflict).toBeNull()
+    expect(state.lastSavedAt).toBe(state.lastPushedAt)
+    expect(state.searchIndex!.documentCount).toBe(beforeSearch + 1)
+    expect(state.searchIndex!.search('搜索测试角色').some((hit) => hit.id === `character:${entity.id}`)).toBe(
+      true
+    )
+    expect(draftStorage.size).toBe(0)
+    const persisted = await memory.loadProject(projectId)
+    expect(persisted.entities.characters.some((item) => item.id === entity.id)).toBe(true)
+  })
+
+  it('冲突：RevisionConflictError 进入冲突态并加载对比计划与问题项', async () => {
+    let remoteProject: Project | null = null
+    const commit = vi.fn(async (): Promise<CommitResult> => {
+      throw new RevisionConflictError(1, 5)
+    })
+    const { initial } = await openTestProject('remote', {
+      commit,
+      loadMetadataProject: async (id: string) => remoteProject ?? memory.loadProject(id)
+    })
+    const local = createCharacter({ name: '本地角色' })
+    useAppStore.getState().updateEntity('character', local)
+    remoteProject = {
+      ...initial,
+      revision: 5,
+      entities: {
+        ...initial.entities,
+        characters: [...initial.entities.characters, createCharacter({ name: '远端角色' })]
+      }
+    }
+
+    await useAppStore.getState().push('manual-push')
+    await flushMicrotasks()
+
+    const state = useAppStore.getState()
+    expect(commit).toHaveBeenCalledTimes(1)
+    expect(state.syncState).toBe('conflict')
+    expect(state.conflict?.remoteRevision).toBe(5)
+    expect(state.conflict?.localRevision).toBe(1)
+    expect(state.conflict?.remoteProject?.revision).toBe(5)
+    expect(state.conflict?.plan).toBeTruthy()
+    expect(state.lastConflict).toEqual(state.conflict)
+    expect(state.pendingCount).toBe(1)
+    expect(state.toasts.some((toast) => toast.tone === 'error')).toBe(true)
+    expect(useProblemsStore.getState().items.some((item) => item.id === `save-conflict:${projectId}`)).toBe(
+      true
+    )
+  })
+
+  it('失败（远端离线）：network_error 进入 offline，pending 保留并写入草稿', async () => {
+    const commit = vi.fn(async (): Promise<CommitResult> => {
+      throw new RepositoryError('服务器不可达', 'network_error')
+    })
+    await openTestProject('remote', { commit })
+    const entity = createCharacter({ name: '离线角色' })
+    useAppStore.getState().updateEntity('character', entity)
+
+    await useAppStore.getState().push('manual-push')
+
+    const state = useAppStore.getState()
+    expect(state.syncState).toBe('offline')
+    expect(state.pendingCount).toBe(1)
+    expect(state.project!.entities.characters.some((item) => item.id === entity.id)).toBe(true)
+    const draft = Array.from(draftStorage.values()).find((item) => item.projectId === projectId) as unknown as {
+      pending: { puts: Array<{ entity: { id: string } }> }
+    }
+    expect(draft).toBeTruthy()
+    expect(draft.pending.puts.some((put) => put.entity.id === entity.id)).toBe(true)
+  })
+
+  it('失败（本地模式）：保存错误进入 error 并发布保存失败问题', async () => {
+    const commit = vi.fn(async (): Promise<CommitResult> => {
+      throw new Error('磁盘已满')
+    })
+    await openTestProject('local', { commit })
+    const entity = createCharacter({ name: '本地角色' })
+    useAppStore.getState().updateEntity('character', entity)
+
+    await useAppStore.getState().flush()
+
+    const state = useAppStore.getState()
+    expect(commit).toHaveBeenCalledTimes(1)
+    expect(state.saveState).toBe('error')
+    expect(state.saveError).toBeTruthy()
+    expect(state.pendingCount).toBe(1)
+    expect(state.toasts.some((toast) => toast.tone === 'error')).toBe(true)
+    expect(useProblemsStore.getState().items.some((item) => item.id === `save-failure:${projectId}`)).toBe(
+      true
+    )
+  })
+
+  it('只读工程：拒绝提交且保留待提交内容', async () => {
+    const commit = vi.fn(async (): Promise<CommitResult> => ({
+      revision: 2,
+      committedAt: new Date().toISOString()
+    }))
+    await openTestProject('remote', { commit })
+    const entity = createCharacter({ name: '只读角色' })
+    useAppStore.getState().updateEntity('character', entity)
+    useAppStore.setState({ projectAccess: 'read' })
+
+    await useAppStore.getState().push('manual-push')
+
+    const state = useAppStore.getState()
+    expect(commit).not.toHaveBeenCalled()
+    expect(state.pendingCount).toBe(1)
+    expect(state.toasts.some((toast) => toast.tone === 'error' && toast.text.includes('只读'))).toBe(true)
+  })
+})
