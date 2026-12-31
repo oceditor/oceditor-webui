@@ -445,3 +445,72 @@ describe('performCommit 成功 / 冲突 / 失败三条路径', () => {
     expect(state.toasts.some((toast) => toast.tone === 'error' && toast.text.includes('只读'))).toBe(true)
   })
 })
+
+describe('草稿、编辑与差异对比优化', () => {
+  it('updateEntity 浅拷贝：未改动实体保持引用、旧工程不被修改', async () => {
+    await openTestProject('local')
+    const first = createCharacter({ name: '甲' })
+    const second = createCharacter({ name: '乙' })
+    useAppStore.getState().updateEntity('character', first)
+    useAppStore.getState().updateEntity('character', second)
+    const before = useAppStore.getState().project!
+    const beforeProjects = { ...before, entities: { ...before.entities } }
+
+    const renamed = { ...first, name: '甲改名' }
+    useAppStore.getState().updateEntity('character', renamed)
+    const after = useAppStore.getState().project!
+
+    expect(after).not.toBe(before)
+    expect(before.entities.characters.find((item) => item.id === first.id)?.name).toBe('甲')
+    expect(beforeProjects.entities.characters).toBe(before.entities.characters)
+    expect(after.entities.characters).not.toBe(before.entities.characters)
+    expect(after.entities.characters.find((item) => item.id === second.id)).toBe(second)
+    expect(after.entities.documents).toBe(before.entities.documents)
+    expect(after.entities.characters.find((item) => item.id === first.id)).toBe(renamed)
+  })
+
+  it('deleteEntity / emptyTrash 只产生实际变化实体的待提交项并保留未改动引用', async () => {
+    await openTestProject('local')
+    const first = createCharacter({ name: '待删' })
+    const second = createCharacter({ name: '保留' })
+    useAppStore.getState().updateEntity('character', first)
+    useAppStore.getState().updateEntity('character', second)
+    await useAppStore.getState().flush()
+    expect(useAppStore.getState().pendingCount).toBe(0)
+
+    useAppStore.getState().deleteEntity('character', first.id)
+    const afterDelete = useAppStore.getState().project!
+    expect(afterDelete.entities.characters.find((item) => item.id === second.id)).toBe(second)
+    expect(afterDelete.entities.characters.find((item) => item.id === first.id)?.deletedAt).toBeTruthy()
+    expect(useAppStore.getState().pendingCount).toBe(1)
+
+    useAppStore.getState().emptyTrash()
+    const afterEmpty = useAppStore.getState().project!
+    expect(afterEmpty.entities.characters.map((item) => item.id)).toEqual([second.id])
+    expect(afterEmpty.entities.characters[0]).toBe(second)
+    expect(useAppStore.getState().pendingCount).toBe(1)
+  })
+
+  it('buildDraftRecord 不再写入整份工程 baseSnapshot', async () => {
+    const commit = vi.fn(async (): Promise<CommitResult> => {
+      throw new RepositoryError('服务器不可达', 'network_error')
+    })
+    await openTestProject('remote', { commit })
+    const entity = createCharacter({ name: '草稿角色' })
+    useAppStore.getState().updateEntity('character', entity)
+
+    await useAppStore.getState().push('manual-push')
+
+    const draft = Array.from(draftStorage.values()).find((item) => item.projectId === projectId) as unknown as {
+      pending: { puts: Array<{ entity: { id: string } }> }
+      baseSnapshot?: unknown
+      changes: unknown[]
+    }
+    expect(draft).toBeTruthy()
+    expect('baseSnapshot' in draft).toBe(false)
+    expect(draft.baseSnapshot).toBeUndefined()
+    expect(draft.pending.puts).toHaveLength(1)
+    expect(draft.pending.puts[0]?.entity.id).toBe(entity.id)
+    expect(Array.isArray(draft.changes)).toBe(true)
+  })
+})

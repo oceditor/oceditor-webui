@@ -250,15 +250,17 @@ const collectionOf: Record<EntityKind, keyof Project['entities']> = {
 }
 
 function syncProjectChanges(previous: Project, next: Project): void {
+  // 契约：core 纯函数与 store 更新函数对未改动实体保持同一引用，因此可直接用 === 判断改动
   for (const [kind, collection] of Object.entries(collectionOf) as Array<
     [EntityKind, keyof Project['entities']]
   >) {
     const before = new Map((previous.entities[collection] as Entity[]).map((item) => [item.id, item]))
-    const after = new Map((next.entities[collection] as Entity[]).map((item) => [item.id, item]))
-    for (const [id, entity] of after) {
-      const prev = before.get(id)
-      if (prev && JSON.stringify(prev) === JSON.stringify(entity)) continue
-      const key = `${kind}:${id}`
+    const afterList = next.entities[collection] as Entity[]
+    const afterIds = new Set(afterList.map((item) => item.id))
+    for (const entity of afterList) {
+      const prev = before.get(entity.id)
+      if (prev === entity) continue
+      const key = `${kind}:${entity.id}`
       pendingPuts.set(key, { kind, entity })
       pendingDeletes.delete(key)
       const entry = entityDiff.get(key)
@@ -266,7 +268,7 @@ function syncProjectChanges(previous: Project, next: Project): void {
       else entityDiff.set(key, { kind, before: prev, after: entity })
     }
     for (const [id, entity] of before) {
-      if (after.has(id)) continue
+      if (afterIds.has(id)) continue
       const key = `${kind}:${id}`
       pendingDeletes.set(key, { kind, id })
       pendingPuts.delete(key)
@@ -728,8 +730,7 @@ function buildDraftRecord(project: Project, connection: ConnectionState): DraftR
       ...(pending.settings ? { settings: pending.settings } : {}),
       ...(pending.project ? { project: pending.project } : {})
     },
-    changes,
-    baseSnapshot: { project, savedAt: nowIso() }
+    changes
   }
 }
 
@@ -1467,14 +1468,16 @@ export const useAppStore = create<AppState>((set, get) => {
       const project = get().project
       if (!project) return
       const collection = collectionOf[kind]
-      const existing = (project.entities[collection] as Array<{ id: string }>).find(
-        (item) => item.id === entity.id
-      ) as Entity | undefined
-      const next = structuredClone(project) as Project
-      const list = next.entities[collection] as Array<{ id: string }>
-      const index = list.findIndex((item) => item.id === entity.id)
-      if (index >= 0) list[index] = entity as never
-      else list.push(entity as never)
+      const currentList = project.entities[collection] as Entity[]
+      const index = currentList.findIndex((item) => item.id === entity.id)
+      const existing = index >= 0 ? currentList[index] : undefined
+      const nextList = currentList.slice()
+      if (index >= 0) nextList[index] = entity
+      else nextList.push(entity)
+      const next: Project = {
+        ...project,
+        entities: { ...project.entities, [collection]: nextList }
+      }
       const key = `${kind}:${entity.id}`
       const entry = entityDiff.get(key)
       if (entry) entry.after = entity
@@ -1509,11 +1512,15 @@ export const useAppStore = create<AppState>((set, get) => {
       const project = get().project
       if (!project) return
       const collection = collectionOf[kind]
-      const next = structuredClone(project) as Project
-      const list = next.entities[collection] as Array<{ id: string }>
+      const list = project.entities[collection] as Entity[]
       const index = list.findIndex((item) => item.id === id)
       if (index < 0) return
-      list.splice(index, 1)
+      const nextList = list.slice()
+      nextList.splice(index, 1)
+      const next: Project = {
+        ...project,
+        entities: { ...project.entities, [collection]: nextList }
+      }
       syncProjectChanges(project, next)
       set({ project: next })
       markDirty()
@@ -1524,13 +1531,28 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!project) return
       const trashed = listTrashed(project)
       if (trashed.length === 0) return
-      const next = structuredClone(project) as Project
+      const removeByCollection = new Map<keyof Project['entities'], Set<string>>()
       for (const item of trashed) {
-        const collection = collectionOf[item.kind]
-        const list = next.entities[collection] as Array<{ id: string }>
-        const index = list.findIndex((entity) => entity.id === item.id)
-        if (index >= 0) list.splice(index, 1)
+        const collection = collectionOf[item.kind] as keyof Project['entities']
+        let ids = removeByCollection.get(collection)
+        if (!ids) {
+          ids = new Set()
+          removeByCollection.set(collection, ids)
+        }
+        ids.add(item.id)
       }
+      const nextEntities = { ...project.entities } as Record<string, Entity[]>
+      let changed = false
+      for (const [collection, ids] of removeByCollection) {
+        const list = nextEntities[collection]
+        if (!list) continue
+        const filtered = list.filter((entity) => !ids.has(entity.id))
+        if (filtered.length === list.length) continue
+        nextEntities[collection] = filtered
+        changed = true
+      }
+      if (!changed) return
+      const next: Project = { ...project, entities: nextEntities as Project['entities'] }
       syncProjectChanges(project, next)
       set({ project: next })
       markDirty()
